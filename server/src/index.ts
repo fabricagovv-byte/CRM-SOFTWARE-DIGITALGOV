@@ -11,6 +11,11 @@ import { rotasAuth } from './routes/auth.js';
 import { rotasUsuarios } from './routes/usuarios.js';
 import { rotasAdmin } from './routes/admin.js';
 import { rotasGerais } from './routes/geral.js';
+import { rotasRecursos } from './lib/recurso.js';
+import { rotasOperacao } from './routes/operacao.js';
+import { rotasFaturamento } from './routes/faturamento.js';
+import { rotasIa } from './routes/ia.js';
+import './recursos/definicoes.js';
 
 export async function criarApp() {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' }, trustProxy: true, bodyLimit: 2 * 1024 * 1024 });
@@ -48,6 +53,10 @@ export async function criarApp() {
   await app.register(rotasUsuarios);
   await app.register(rotasAdmin);
   await app.register(rotasGerais);
+  await app.register(rotasRecursos);
+  await app.register(rotasOperacao);
+  await app.register(rotasFaturamento);
+  await app.register(rotasIa);
 
   app.get('/api/saude', async () => {
     await pool.query('select 1');
