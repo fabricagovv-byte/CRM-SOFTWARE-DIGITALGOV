@@ -9,6 +9,7 @@ import { api, qs } from '../lib/api';
 import { usePreferencia } from '../lib/auth';
 import { fmtData, fmtDataHora, fmtMoeda, fmtNumero, fmtPct } from '../lib/formato';
 import { Botao, Caixa, Campo, cx, Entrada, ErroCaixa, Esqueleto, Etiqueta, Painel, Selecao, Vazio } from './ui';
+import { RotuloRef, SelecaoRef } from './SelecaoRef';
 
 export interface ColunaApi { chave: string; rotulo: string; tipo: string }
 interface RespostaLista { linhas: Record<string, unknown>[]; total: number; pagina: number; tamanho: number; colunas: ColunaApi[] }
@@ -16,6 +17,8 @@ interface RespostaLista { linhas: Record<string, unknown>[]; total: number; pagi
 export interface DefFiltro {
   chave: string; rotulo: string; tipo: 'selecao' | 'data' | 'texto';
   opcoes?: { valor: string; rotulo: string }[];
+  /** cadastro de onde vêm as opções (busca em /api/opcoes) */
+  ref?: string;
 }
 
 export interface AcaoLote { rotulo: string; icone?: ReactNode; perigo?: boolean; executar: (ids: string[]) => Promise<unknown> }
@@ -36,6 +39,10 @@ interface Props {
   /** colunas ocultas por padrão */
   ocultas?: string[];
   atualizar?: number;
+  /** estado da busca/filtros só na tela (listas dentro de abas de detalhe) */
+  local?: boolean;
+  /** botões extras na barra */
+  extras?: ReactNode;
 }
 
 export function formatarCelula(tipo: string, v: unknown): ReactNode {
@@ -55,7 +62,10 @@ const alinhaDireita = (tipo: string) => ['moeda', 'numero', 'percentual'].includ
 
 export function Lista(p: Props) {
   const nav = useNavigate();
-  const [params, setParams] = useSearchParams();
+  const [paramsUrl, setParamsUrl] = useSearchParams();
+  const [paramsLocal, setParamsLocal] = useState(() => new URLSearchParams());
+  const params = p.local ? paramsLocal : paramsUrl;
+  const setParams = (n: URLSearchParams, o?: { replace?: boolean }) => (p.local ? setParamsLocal(new URLSearchParams(n)) : setParamsUrl(n, o));
   const [colsOcultas, setColsOcultas] = usePreferencia<string[]>(`lista:${p.id}:ocultas`, p.ocultas ?? []);
   const [salvos, setSalvos] = usePreferencia<{ nome: string; filtros: Record<string, string> }[]>(`lista:${p.id}:filtros`, []);
   const [tamanho, setTamanho] = usePreferencia<number>(`lista:${p.id}:tamanho`, 25);
@@ -131,6 +141,7 @@ export function Lista(p: Props) {
           </Selecao>
         )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          {p.extras}
           {selecionados.size > 0 && p.acoesLote?.map((a) => (
             <Botao key={a.rotulo} variante={a.perigo ? 'perigo' : 'secundario'} icone={a.icone} carregando={executando === a.rotulo}
               onClick={async () => {
@@ -153,12 +164,12 @@ export function Lista(p: Props) {
       {/* filtros ativos */}
       {qtdFiltros > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-b border-borda px-3 py-2 text-xs dark:border-slate-800">
-          {Object.entries(filtrosAtivos).map(([k, v]) => {
+          {Object.entries(filtrosAtivos).map(([k, val]) => { const v = String(val);
             const f = p.filtros?.find((x) => x.chave === k);
-            const rot = f?.opcoes?.find((o) => o.valor === v)?.rotulo ?? (f?.tipo === 'data' ? fmtData(v) : v);
+            const rot = f?.ref ? <RotuloRef recurso={f.ref} id={v} /> : f?.opcoes?.find((o) => o.valor === v)?.rotulo ?? (f?.tipo === 'data' ? fmtData(v) : v);
             return (
               <span key={k} className="inline-flex items-center gap-1 rounded-full bg-primaria-suave px-2 py-0.5 text-primaria dark:bg-blue-950 dark:text-blue-300">
-                {f?.rotulo}: {String(rot)}
+                {f?.rotulo}: {rot}
                 <button onClick={() => mudar({ [k]: '', pagina: '' })} aria-label={`Remover filtro ${f?.rotulo}`}><X className="h-3 w-3" /></button>
               </span>
             );
@@ -293,7 +304,9 @@ function PainelFiltros({ aberto, aoFechar, filtros, valores, aplicar, salvos, sa
       <div className="space-y-4">
         {filtros.map((f) => (
           <Campo key={f.chave} rotulo={f.rotulo}>
-            {f.tipo === 'selecao' ? (
+            {f.ref ? (
+              <SelecaoRef recurso={f.ref} valor={v[f.chave] ?? ''} onChange={(x) => setV({ ...v, [f.chave]: x ?? '' })} />
+            ) : f.tipo === 'selecao' ? (
               <Selecao value={v[f.chave] ?? ''} onChange={(e) => setV({ ...v, [f.chave]: e.target.value })}>
                 <option value="">Todos</option>
                 {f.opcoes?.map((o) => <option key={o.valor} value={o.valor}>{o.rotulo}</option>)}

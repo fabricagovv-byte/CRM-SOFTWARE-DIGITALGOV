@@ -1,12 +1,13 @@
 // Layout fixo (Parte 0.4): menu lateral por perfil + barra superior + área de trabalho.
 import { useQuery } from '@tanstack/react-query';
-import { Bell, ChevronsLeft, ChevronsRight, LogOut, Menu, Moon, Plus, Search, Sun, UserCircle2, X } from 'lucide-react';
+import { Bell, ChevronsLeft, Sparkles, ChevronsRight, LogOut, Menu, Moon, Plus, Search, Sun, UserCircle2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useAuth, usePreferencia, type Modulo } from '../lib/auth';
 import { Icone } from '../components/Icone';
 import { cx } from '../components/ui';
+import { Assistente } from '../components/Assistente';
 
 const ROTULO_PERFIL = { ADM: 'Administrador', GERENTE: 'Gerente', SUPORTE: 'Suporte' } as const;
 
@@ -164,6 +165,11 @@ export function AppLayout() {
   const nav = useNavigate();
   const loc = useLocation();
   useEffect(() => setGaveta(false), [loc.pathname]);
+  const [assistente, setAssistente] = useState(false);
+  const contagem = useQuery({
+    queryKey: ['avisos-contagem'], enabled: !!sessao && pode('avisos'), refetchInterval: 60_000,
+    queryFn: () => api.get<{ nao_lidos: number; criticos: number }>('/api/avisos/contagem'),
+  });
   if (!sessao) return null;
   const u = sessao.usuario;
   const novos = NOVOS.filter((n) => pode(n.modulo, 'criar') && sessao.modulos.find((m) => m.codigo === n.modulo)?.disponivel);
@@ -213,10 +219,18 @@ export function AppLayout() {
                 ))}
               </Suspenso>
             )}
-            <button disabled={!avisosDisponivel} title={avisosDisponivel ? 'Avisos' : 'Central de avisos: liberada na etapa 7'}
+            <button disabled={!avisosDisponivel} title={avisosDisponivel ? (contagem.data ? `${contagem.data.nao_lidos} aviso(s) não lido(s)${contagem.data.criticos ? `, ${contagem.data.criticos} crítico(s)` : ''}` : 'Avisos') : 'Central de avisos indisponível'}
               onClick={() => nav('/avisos')}
               className="relative rounded-lg p-2 text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800" aria-label="Avisos">
               <Bell className="h-5 w-5" />
+              {!!contagem.data?.nao_lidos && (
+                <span className={cx('absolute -right-0.5 -top-0.5 min-w-[18px] rounded-full px-1 text-center text-[10px] font-bold leading-[18px] text-white',
+                  contagem.data.criticos ? 'bg-red-600' : 'bg-primaria')}>{contagem.data.nao_lidos > 99 ? '99+' : contagem.data.nao_lidos}</span>
+              )}
+            </button>
+            <button onClick={() => setAssistente((a) => !a)} title="Assistente: pergunte sobre os dados"
+              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800" aria-label="Assistente">
+              <Sparkles className="h-5 w-5" />
             </button>
             <Suspenso botao={(abrir) => (
               <button onClick={abrir} className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-100 dark:hover:bg-slate-800">
@@ -247,6 +261,7 @@ export function AppLayout() {
             <Outlet />
           </div>
         </main>
+        <Assistente aberto={assistente} aoFechar={() => setAssistente(false)} />
       </div>
     </div>
   );

@@ -11,6 +11,15 @@ import { DetalheUsuario, PaginaUsuarios } from './pages/usuarios/Usuarios';
 import { Configuracoes } from './pages/config/Configuracoes';
 import { Auditoria } from './pages/Auditoria';
 import { EmBreve, MeuPerfil, NaoEncontrado } from './pages/Outras';
+import { DetalheCliente, PaginaClientes } from './pages/clientes/Clientes';
+import { DetalheContrato, NovoContrato, PaginaContratos } from './pages/contratos/Contratos';
+import { DetalheLote, DetalheMaquina, PaginaLotes, PaginaMaquinas, PaginaProducao, RegistrarProducao } from './pages/operacao/Operacao';
+import { DetalheMedicao, DetalheNota, DetalheRenovacao, PaginaMedicoes, PaginaNotas, PaginaRenovacoes } from './pages/faturamento/Faturamento';
+import { DetalhePagar, DetalheReceber, PaginaBancos, PaginaCaixa, PaginaDre, PaginaPagar, PaginaReceber } from './pages/faturamento/Financeiro';
+import { DetalheLicitacao, DetalheProposta, PaginaFunil, PaginaLicitacoes, PaginaPropostas, PaginaSimulador } from './pages/comercial/Comercial';
+import { PaginaAvisos, PaginaTarefas } from './pages/Comunicacao';
+import { PaginaImportacao, PaginaRelatorios } from './pages/Relatorios';
+import { PortalLogin, PortalPainel } from './pages/portal/Portal';
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -48,7 +57,27 @@ function Modulo({ codigo, children }: { codigo: string; children: ReactNode }) {
 
 function RotasModulos() {
   const { sessao } = useAuth();
-  const prontas = new Set(['dashboard', 'usuarios', 'configuracoes', 'auditoria']);
+  // [módulo, caminho, tela]
+  const rotas: [string, string, ReactNode][] = [
+    ['clientes', 'clientes', <PaginaClientes />], ['clientes', 'clientes/novo', <Navigate to="/clientes?novo=1" replace />], ['clientes', 'clientes/:id', <DetalheCliente />],
+    ['contratos', 'contratos', <PaginaContratos />], ['contratos', 'contratos/novo', <NovoContrato />], ['contratos', 'contratos/:id', <DetalheContrato />],
+    ['maquinas', 'maquinas', <PaginaMaquinas />], ['maquinas', 'maquinas/:id', <DetalheMaquina />],
+    ['producao', 'producao', <PaginaProducao />], ['producao', 'producao/registrar', <RegistrarProducao />],
+    ['lotes', 'lotes', <PaginaLotes />], ['lotes', 'lotes/:id', <DetalheLote />],
+    ['medicoes', 'medicoes', <PaginaMedicoes />], ['medicoes', 'medicoes/:id', <DetalheMedicao />],
+    ['notas', 'notas', <PaginaNotas />], ['notas', 'notas/:id', <DetalheNota />],
+    ['receber', 'receber', <PaginaReceber />], ['receber', 'receber/:id', <DetalheReceber />],
+    ['pagar', 'pagar', <PaginaPagar />], ['pagar', 'pagar/:id', <DetalhePagar />],
+    ['bancos', 'bancos', <PaginaBancos />], ['caixa', 'caixa', <PaginaCaixa />], ['dre', 'dre', <PaginaDre />],
+    ['renovacoes', 'renovacoes', <PaginaRenovacoes />], ['renovacoes', 'renovacoes/:id', <DetalheRenovacao />],
+    ['funil', 'funil', <PaginaFunil />],
+    ['propostas', 'propostas', <PaginaPropostas />], ['propostas', 'propostas/simulador', <PaginaSimulador />], ['propostas', 'propostas/:id', <DetalheProposta />],
+    ['licitacoes', 'licitacoes', <PaginaLicitacoes />], ['licitacoes', 'licitacoes/:id', <DetalheLicitacao />],
+    ['avisos', 'avisos', <PaginaAvisos />],
+    ['tarefas', 'tarefas', <PaginaTarefas />], ['tarefas', 'tarefas/nova', <PaginaTarefas nova />],
+    ['relatorios', 'relatorios', <PaginaRelatorios />], ['importacao', 'importacao', <PaginaImportacao />],
+  ];
+  const prontas = new Set(['dashboard', 'usuarios', 'configuracoes', 'auditoria', ...rotas.map((r) => r[0])]);
   return (
     <Routes>
       <Route element={<Protegido><AppLayout /></Protegido>}>
@@ -61,7 +90,8 @@ function RotasModulos() {
         <Route path="configuracoes/:secao" element={<Modulo codigo="configuracoes"><Configuracoes /></Modulo>} />
         <Route path="auditoria" element={<Modulo codigo="auditoria"><Auditoria /></Modulo>} />
         <Route path="meu-perfil" element={<MeuPerfil />} />
-        {/* módulos das próximas etapas (rotas vindas do banco) */}
+        {rotas.map(([m, caminho, tela]) => <Route key={caminho} path={caminho} element={<Modulo codigo={m}>{tela}</Modulo>} />)}
+        {/* módulos sem tela própria (rotas vindas do banco) */}
         {sessao?.modulos.filter((m) => !prontas.has(m.codigo)).map((m) => (
           <Route key={m.codigo} path={`${m.rota.slice(1)}/*`} element={<Modulo codigo={m.codigo}><EmBreve /></Modulo>} />
         ))}
@@ -77,7 +107,12 @@ export function App() {
       <BrowserRouter>
         <ProvedorToast>
           <ProvedorConfirmacao>
-            <ProvedorAuth>
+            <Routes>
+              {/* portal do cliente: sessão própria, fora do CRM interno */}
+              <Route path="/portal" element={<PortalLogin />} />
+              <Route path="/portal/painel" element={<PortalPainel />} />
+              <Route path="/*" element={
+                <ProvedorAuth>
               <Routes>
                 <Route path="/login" element={<Login />} />
                 <Route path="/login/2fa" element={<SegundoFator />} />
@@ -85,7 +120,9 @@ export function App() {
                 <Route path="/acesso/:token" element={<DefinirSenha />} />
                 <Route path="/*" element={<RotasModulos />} />
               </Routes>
-            </ProvedorAuth>
+                </ProvedorAuth>
+              } />
+            </Routes>
           </ProvedorConfirmacao>
         </ProvedorToast>
       </BrowserRouter>
