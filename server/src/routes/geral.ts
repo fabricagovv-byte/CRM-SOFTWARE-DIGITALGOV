@@ -9,6 +9,7 @@ import { Transform } from 'node:stream';
 import { z } from 'zod';
 import { comContexto, emSequencia, ErroHttp } from '../db.js';
 import { env } from '../env.js';
+import { painelNegocio, periodoPadrao } from './comunicacao.js';
 
 const TABELA = /^[a-z_]{2,40}$/;
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -176,6 +177,7 @@ export async function rotasGerais(app: FastifyInstance) {
         });
       }
       base.meus_acessos_hoje = meu.rows[0].acessos_hoje;
+      Object.assign(base, await painelNegocio(c, u, periodoPadrao(req.query as Record<string, string | undefined>)));
       const etapas = await c.query(`
         select m.nome, m.etapa, m.rota from modulos m
          where not m.disponivel and app.pode(m.codigo) order by m.etapa, m.ordem_grupo, m.ordem`);

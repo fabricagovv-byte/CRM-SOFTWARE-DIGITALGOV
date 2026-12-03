@@ -1092,7 +1092,7 @@ begin
   for r in select cr.*, c.razao_social from contas_receber cr join clientes c on c.id = cr.cliente_id
             where cr.status in ('Aberta', 'Paga parcial') and not cr.arquivado and cr.vencimento < current_date loop
     perform app.gerar_aviso('receber_atraso', format('%s em atraso desde %s: %s', r.razao_social, to_char(r.vencimento, 'DD/MM/YYYY'), r.descricao),
-      'contas_receber', r.id, r.id, 'Alta');
+      'contas_receber', r.id, r.id::text, 'Alta');
   end loop;
   -- régua de cobrança
   for g in select * from regua_cobranca where ativo and not arquivado loop

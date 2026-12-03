@@ -246,15 +246,19 @@ test('log de auditoria é imutável até para o dono do banco', async () => {
   await c.end();
 });
 
-test('códigos sequenciais por ano e dias úteis com feriados', async () => {
+test('códigos sequenciais por ano e dias úteis com feriados', async (t) => {
   const c = new pg.Client({ connectionString: ownerUrl.toString() });
   await c.connect();
+  t.after(() => c.end());
   const ano = new Date().getFullYear();
   const r = await c.query(`select app.proximo_codigo('contrato') a, app.proximo_codigo('contrato') b, app.proximo_codigo('cliente') c`);
-  assert.deepEqual(r.rows[0], { a: `CT-${ano}-001`, b: `CT-${ano}-002`, c: 'CLI-0001' });
+  // a carga de exemplo já consumiu alguns números: aqui só importa o formato e a sequência
+  const { a, b, c: cli } = r.rows[0];
+  assert.match(a, new RegExp(`^CT-${ano}-\\d{3}$`));
+  assert.equal(Number(b.slice(-3)), Number(a.slice(-3)) + 1);
+  assert.match(cli, /^CLI-\d{4}$/);
   // dezembro/2026: 23 dias de semana, menos Natal (25) e a véspera cadastrada no teste (24) = 21
   const d = await c.query(`select app.dias_uteis('2026-12-01', '2026-12-31') n, app.somar_dias_uteis('2026-12-23', 1) s`);
   assert.equal(d.rows[0].n, 21);
   assert.equal(d.rows[0].s, '2026-12-28');
-  await c.end();
 });

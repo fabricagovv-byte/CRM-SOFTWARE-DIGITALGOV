@@ -15,6 +15,12 @@ import { rotasRecursos } from './lib/recurso.js';
 import { rotasOperacao } from './routes/operacao.js';
 import { rotasFaturamento } from './routes/faturamento.js';
 import { rotasIa } from './routes/ia.js';
+import { rotasComercial } from './routes/comercial.js';
+import { rotasComunicacao } from './routes/comunicacao.js';
+import { rotasRelatorios } from './routes/relatorios.js';
+import { rotasImportacao } from './routes/importacao.js';
+import { rotasPortal } from './routes/portal.js';
+import { iniciarAgendador } from './agendador.js';
 import './recursos/definicoes.js';
 
 export async function criarApp() {
@@ -57,6 +63,11 @@ export async function criarApp() {
   await app.register(rotasOperacao);
   await app.register(rotasFaturamento);
   await app.register(rotasIa);
+  await app.register(rotasComercial);
+  await app.register(rotasComunicacao);
+  await app.register(rotasRelatorios);
+  await app.register(rotasImportacao);
+  await app.register(rotasPortal);
 
   app.get('/api/saude', async () => {
     await pool.query('select 1');
@@ -75,4 +86,5 @@ export async function criarApp() {
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop()!)) {
   const app = await criarApp();
   await app.listen({ port: env.port, host: '0.0.0.0' });
+  iniciarAgendador(app.log);
 }

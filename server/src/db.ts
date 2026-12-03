@@ -86,6 +86,7 @@ export function traduzirErro(e: unknown): Error {
   const msg = pe.message ?? 'Erro inesperado';
   switch (pe.code) {
     case '28000': return new ErroHttp(401, msg, 'sessao');
+    case 'P0002': return new ErroHttp(401, msg, 'sessao_portal');
     case '42501':
       return new ErroHttp(403, msg.startsWith('permission denied') || msg.includes('row-level security')
         ? 'Seu perfil não tem permissão para esta ação' : msg);
