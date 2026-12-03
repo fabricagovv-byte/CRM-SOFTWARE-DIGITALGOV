@@ -1,0 +1,19 @@
+{
+  "name": "crm-software-digitalgov",
+  "private": true,
+  "version": "0.1.0",
+  "description": "CRM interno da DigitalGov",
+  "engines": { "node": ">=20" },
+  "workspaces": ["server", "web"],
+  "scripts": {
+    "build": "npm run build -w web && npm run build -w server",
+    "start": "node db/iniciar.mjs",
+    "db:bootstrap": "node db/bootstrap.mjs",
+    "db:migrate": "node db/migrate.mjs",
+    "db:seed": "node db/migrate.mjs --seed",
+    "db:reset": "node db/reset.mjs",
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "test": "npm run test -w server"
+  }
+}
