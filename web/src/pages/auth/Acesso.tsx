@@ -9,7 +9,7 @@ import { Botao, Caixa, Campo, Entrada, ErroCaixa } from '../../components/ui';
 
 function Moldura({ titulo, subtitulo, children, largura = 'max-w-sm' }: { titulo: string; subtitulo?: ReactNode; children: ReactNode; largura?: string }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-fundo p-4 dark:bg-slate-950">
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-indigo-100 via-fuchsia-50 to-cyan-100 p-4 dark:from-slate-950 dark:via-indigo-950 dark:to-slate-900">
       <div className={`w-full ${largura}`}>
         <div className="mb-6 flex items-center justify-center gap-2.5">
           <img src="/marca.svg" alt="" className="h-10 w-10" />
@@ -18,7 +18,8 @@ function Moldura({ titulo, subtitulo, children, largura = 'max-w-sm' }: { titulo
             <p className="text-xs texto-sec">CRM interno</p>
           </div>
         </div>
-        <div className="cartao p-6">
+        <div className="cartao relative overflow-hidden p-6 shadow-xl shadow-indigo-500/10">
+          <span aria-hidden className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-blue-600 via-fuchsia-500 to-amber-400" />
           <h1 className="text-lg font-semibold">{titulo}</h1>
           {subtitulo && <p className="mt-1 text-sm texto-sec">{subtitulo}</p>}
           <div className="mt-5">{children}</div>

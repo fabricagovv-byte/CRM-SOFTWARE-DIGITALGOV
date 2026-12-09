@@ -2,6 +2,7 @@
 // No celular, cada cartão também tem um seletor "Mover para" (arrastar não funciona bem no toque).
 import { useState, type ReactNode } from 'react';
 import { cx } from './ui';
+import { PALETA } from '../lib/cores';
 
 export interface ColunaKanban<T> { id: string; titulo: ReactNode; resumo?: ReactNode; cartoes: T[]; destino?: boolean }
 
@@ -16,7 +17,7 @@ export function Kanban<T extends { id: string }>({ colunas, cartao, aoMover, aoC
   const [sobre, setSobre] = useState<string | null>(null);
   return (
     <div className="flex gap-3 overflow-x-auto pb-3">
-      {colunas.map((col) => (
+      {colunas.map((col, ic) => (
         <section key={col.id} aria-label={typeof col.titulo === 'string' ? col.titulo : col.id}
           onDragOver={(e) => { if (arrastando && col.destino !== false) { e.preventDefault(); setSobre(col.id); } }}
           onDragLeave={() => setSobre((s) => (s === col.id ? null : s))}
@@ -26,10 +27,11 @@ export function Kanban<T extends { id: string }>({ colunas, cartao, aoMover, aoC
             if (arrastando && aoMover) aoMover(arrastando, col.id, antes && antes !== arrastando.id ? antes : undefined);
             setArrastando(null);
           }}
-          className={cx('flex max-h-[calc(100vh-240px)] shrink-0 flex-col rounded-lg bg-slate-100/70 dark:bg-slate-900/60', largura,
+          className={cx('relative flex max-h-[calc(100vh-240px)] shrink-0 flex-col overflow-hidden rounded-lg dark:bg-slate-900/60', PALETA[ic % PALETA.length].suave, largura,
             sobre === col.id && 'ring-2 ring-primaria/50')}>
-          <header className="flex items-baseline justify-between gap-2 px-3 pb-2 pt-3">
-            <h3 className="text-sm font-semibold">{col.titulo} <span className="ml-1 font-normal texto-sec">{col.cartoes.length}</span></h3>
+          <span aria-hidden className={cx('absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r', PALETA[ic % PALETA.length].gradiente)} />
+          <header className="flex items-baseline justify-between gap-2 px-3 pb-2 pt-4">
+            <h3 className={cx('text-sm font-bold', PALETA[ic % PALETA.length].texto)}>{col.titulo} <span className="ml-1 font-normal texto-sec">{col.cartoes.length}</span></h3>
             {col.resumo && <span className="text-xs texto-sec num">{col.resumo}</span>}
           </header>
           <ul className="flex-1 space-y-2 overflow-y-auto px-2 pb-2">

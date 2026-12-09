@@ -8,6 +8,7 @@ import { useAuth, usePreferencia, type Modulo } from '../lib/auth';
 import { Icone } from '../components/Icone';
 import { cx } from '../components/ui';
 import { Assistente } from '../components/Assistente';
+import { corDoGrupo, ProvedorCor } from '../lib/cores';
 
 const ROTULO_PERFIL = { ADM: 'Administrador', GERENTE: 'Gerente', SUPORTE: 'Suporte' } as const;
 
@@ -59,7 +60,8 @@ function MenuLateral({ compacto, aoNavegar }: { compacto: boolean; aoNavegar?: (
     <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-4" aria-label="Menu principal">
       {grupos.map(([grupo, mods]) => (
         <div key={grupo}>
-          {!compacto && <p className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{grupo}</p>}
+          {!compacto && <p className={cx('mb-1 flex items-center gap-1.5 px-2 text-[11px] font-bold uppercase tracking-wider', corDoGrupo(grupo).texto)}>
+            <span aria-hidden className={cx('h-1.5 w-1.5 rounded-full bg-gradient-to-r', corDoGrupo(grupo).gradiente)} />{grupo}</p>}
           <ul className="space-y-0.5">
             {mods.map((m) => (
               <li key={m.codigo}>
@@ -67,11 +69,13 @@ function MenuLateral({ compacto, aoNavegar }: { compacto: boolean; aoNavegar?: (
                   className={({ isActive }) => cx(
                     'flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors',
                     compacto && 'justify-center',
-                    isActive ? 'bg-primaria-suave font-medium text-primaria dark:bg-blue-950 dark:text-blue-300'
+                    isActive ? cx('font-semibold shadow-sm', corDoGrupo(grupo).ativo)
                       : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
                     !m.disponivel && 'opacity-55',
                   )}>
-                  <Icone nome={m.icone} className="h-[18px] w-[18px] shrink-0" />
+                  <span className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-lg', corDoGrupo(grupo).icone)}>
+                    <Icone nome={m.icone} className="h-4 w-4" />
+                  </span>
                   {!compacto && <span className="flex-1 truncate">{m.nome}</span>}
                   {!compacto && !m.disponivel && (
                     <span className="rounded bg-slate-100 px-1.5 text-[10px] font-medium text-slate-500 dark:bg-slate-800" title="Será liberado nesta etapa de construção">
@@ -174,6 +178,9 @@ export function AppLayout() {
   const u = sessao.usuario;
   const novos = NOVOS.filter((n) => pode(n.modulo, 'criar') && sessao.modulos.find((m) => m.codigo === n.modulo)?.disponivel);
   const avisosDisponivel = sessao.modulos.find((m) => m.codigo === 'avisos')?.disponivel;
+  const moduloAtual = [...sessao.modulos].filter((m) => m.rota === '/' ? loc.pathname === '/' : loc.pathname.startsWith(m.rota))
+    .sort((a, b) => b.rota.length - a.rota.length)[0];
+  const corAtual = corDoGrupo(moduloAtual?.grupo);
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -202,6 +209,7 @@ export function AppLayout() {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
+        <div aria-hidden className={cx('h-1 shrink-0 bg-gradient-to-r transition-all', corAtual.gradiente)} />
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-borda bg-white px-3 dark:border-slate-800 dark:bg-slate-900 sm:px-5">
           <button className="rounded p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden" onClick={() => setGaveta(true)} aria-label="Abrir menu">
             <Menu className="h-5 w-5" />
@@ -210,7 +218,7 @@ export function AppLayout() {
           <div className="ml-auto flex items-center gap-1.5">
             {novos.length > 0 && (
               <Suspenso botao={(abrir) => (
-                <button onClick={abrir} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primaria px-3 text-sm font-medium text-white hover:bg-primaria-hover">
+                <button onClick={abrir} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 px-3 text-sm font-medium text-white shadow-sm shadow-indigo-500/30 hover:brightness-110">
                   <Plus className="h-4 w-4" /><span className="hidden sm:inline">Novo</span>
                 </button>
               )}>
@@ -225,11 +233,11 @@ export function AppLayout() {
               <Bell className="h-5 w-5" />
               {!!contagem.data?.nao_lidos && (
                 <span className={cx('absolute -right-0.5 -top-0.5 min-w-[18px] rounded-full px-1 text-center text-[10px] font-bold leading-[18px] text-white',
-                  contagem.data.criticos ? 'bg-red-600' : 'bg-primaria')}>{contagem.data.nao_lidos > 99 ? '99+' : contagem.data.nao_lidos}</span>
+                  contagem.data.criticos ? 'bg-gradient-to-r from-rose-500 to-red-600' : 'bg-gradient-to-r from-blue-600 to-violet-600')}>{contagem.data.nao_lidos > 99 ? '99+' : contagem.data.nao_lidos}</span>
               )}
             </button>
             <button onClick={() => setAssistente((a) => !a)} title="Assistente: pergunte sobre os dados"
-              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800" aria-label="Assistente">
+              className="rounded-lg p-2 text-fuchsia-600 hover:bg-fuchsia-50 dark:text-fuchsia-300 dark:hover:bg-fuchsia-950" aria-label="Assistente">
               <Sparkles className="h-5 w-5" />
             </button>
             <Suspenso botao={(abrir) => (
@@ -258,7 +266,7 @@ export function AppLayout() {
         </header>
         <main className="flex-1 overflow-y-auto">
           <div className="mx-auto max-w-[1440px] px-3 py-5 sm:px-6">
-            <Outlet />
+            <ProvedorCor value={corAtual}><Outlet /></ProvedorCor>
           </div>
         </main>
         <Assistente aberto={assistente} aoFechar={() => setAssistente(false)} />

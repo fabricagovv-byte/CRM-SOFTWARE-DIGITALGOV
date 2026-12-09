@@ -6,17 +6,18 @@ import {
   type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { corDoTexto, useCor } from '../lib/cores';
 
 export const cx = clsx;
 
 // ---------------------------------------------------------------- Botão
 type Variante = 'primario' | 'secundario' | 'fantasma' | 'perigo' | 'sucesso';
 const VARIANTES: Record<Variante, string> = {
-  primario: 'bg-primaria text-white hover:bg-primaria-hover shadow-sm',
+  primario: 'bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-500/30 hover:brightness-110',
   secundario: 'border border-borda bg-white text-texto hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800',
   fantasma: 'text-texto hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800',
-  perigo: 'bg-red-600 text-white hover:bg-red-700 shadow-sm',
-  sucesso: 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm',
+  perigo: 'bg-gradient-to-r from-rose-600 to-red-600 text-white hover:brightness-110 shadow-sm',
+  sucesso: 'bg-gradient-to-r from-emerald-600 to-teal-500 text-white hover:brightness-110 shadow-sm',
 };
 
 export function Botao({
@@ -92,11 +93,13 @@ export function Interruptor({ ligado, onChange, rotulo, disabled }: { ligado: bo
 export function Cartao({ titulo, acoes, children, className, corpo = true }: {
   titulo?: ReactNode; acoes?: ReactNode; children: ReactNode; className?: string; corpo?: boolean;
 }) {
+  const cor = useCor();
   return (
     <section className={cx('cartao', className)}>
       {(titulo || acoes) && (
         <header className="flex items-center justify-between gap-3 border-b border-borda px-4 py-3 dark:border-slate-800">
-          <h2 className="text-cartao font-semibold">{titulo}</h2>
+          <h2 className="flex items-center gap-2.5 text-cartao font-semibold">
+            {titulo && <span aria-hidden className={cx('h-5 w-1.5 shrink-0 rounded-full bg-gradient-to-b', cor.gradiente)} />}{titulo}</h2>
           {acoes && <div className="flex items-center gap-2">{acoes}</div>}
         </header>
       )}
@@ -141,12 +144,13 @@ export function Etiqueta({ children, cor, className }: { children: ReactNode; co
 export function Abas({ abas, ativa, onChange }: {
   abas: { id: string; rotulo: ReactNode; desabilitada?: boolean; contador?: number }[]; ativa: string; onChange: (id: string) => void;
 }) {
+  const cor = useCor();
   return (
     <div className="-mb-px flex gap-1 overflow-x-auto border-b border-borda dark:border-slate-800" role="tablist">
       {abas.map((a) => (
         <button key={a.id} role="tab" aria-selected={a.id === ativa} disabled={a.desabilitada} onClick={() => onChange(a.id)}
           className={cx('whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-            a.id === ativa ? 'border-primaria text-primaria dark:text-blue-300' : 'border-transparent texto-sec hover:text-texto dark:hover:text-slate-100')}>
+            a.id === ativa ? cx(cor.borda, cor.texto, cor.suave, 'rounded-t-md') : 'border-transparent texto-sec hover:text-texto dark:hover:text-slate-100')}>
           {a.rotulo}
           {a.contador ? <span className="ml-1.5 rounded-full bg-slate-100 px-1.5 text-xs dark:bg-slate-800">{a.contador}</span> : null}
         </button>
@@ -317,6 +321,7 @@ export function ProvedorToast({ children }: { children: ReactNode }) {
 export function CabecalhoPagina({ titulo, caminho, acoes, children }: {
   titulo: ReactNode; caminho?: { rotulo: string; para?: string }[]; acoes?: ReactNode; children?: ReactNode;
 }) {
+  const cor = useCor();
   return (
     <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
@@ -330,7 +335,8 @@ export function CabecalhoPagina({ titulo, caminho, acoes, children }: {
             ))}
           </nav>
         )}
-        <h1 className="text-titulo font-semibold tracking-tight">{titulo}</h1>
+        <h1 className="text-titulo font-bold tracking-tight">{titulo}</h1>
+        <div aria-hidden className={cx('mt-1.5 h-1 w-16 rounded-full bg-gradient-to-r', cor.gradiente)} />
         {children}
       </div>
       {acoes && <div className="flex flex-wrap items-center gap-2">{acoes}</div>}
@@ -343,10 +349,13 @@ export function Indicador({ rotulo, valor, detalhe, icone, aoClicar, tom }: {
   rotulo: string; valor: ReactNode; detalhe?: ReactNode; icone?: ReactNode; aoClicar?: () => void; tom?: 'alerta' | 'critico' | 'ok';
 }) {
   const Tag = aoClicar ? 'button' : 'div';
+  const cor = corDoTexto(rotulo);
   return (
-    <Tag onClick={aoClicar} className={cx('cartao flex flex-col gap-1 p-4 text-left', aoClicar && 'transition-shadow hover:shadow-md hover:ring-1 hover:ring-primaria/30')}>
+    <Tag onClick={aoClicar} className={cx('cartao relative flex flex-col gap-1 overflow-hidden p-4 pt-5 text-left', aoClicar && cx('transition-all hover:-translate-y-0.5 hover:shadow-lg hover:ring-2', cor.anel))}>
+      <span aria-hidden className={cx('absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r', cor.gradiente)} />
       <div className="flex items-center justify-between gap-2 text-[13px] texto-sec">
-        <span>{rotulo}</span>{icone}
+        <span className="font-medium">{rotulo}</span>
+        {icone && <span className={cx('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', cor.icone)}>{icone}</span>}
       </div>
       <div className={cx('num text-2xl font-semibold',
         tom === 'critico' && 'text-red-600 dark:text-red-400', tom === 'alerta' && 'text-orange-600 dark:text-orange-400',

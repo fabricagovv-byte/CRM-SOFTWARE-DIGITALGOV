@@ -24,7 +24,8 @@ interface DadosPortal {
 
 function Moldura({ children, direita }: { children: React.ReactNode; direita?: React.ReactNode }) {
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+    <div className="min-h-screen bg-gradient-to-br from-sky-50 via-white to-emerald-50 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
+      <div aria-hidden className="h-1.5 bg-gradient-to-r from-emerald-500 via-cyan-500 to-blue-600" />
       <header className="border-b border-borda bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
           <img src="/marca.svg" alt="" className="h-8 w-8" />
