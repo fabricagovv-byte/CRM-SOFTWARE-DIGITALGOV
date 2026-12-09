@@ -33,30 +33,34 @@ export async function painelNegocio(c: pg.PoolClient, u: Usuario, f: FiltroPaine
                      where not a.arquivado and a.data = d::date and ${fCt}
                        and (app.perfil() <> 'SUPORTE' or a.operador_id = app.usuario_id())), 0)::bigint paginas
                      from generate_series($1::date, $2::date, interval '1 day') d order by 1`), P),
-    () => c.query(T(`select coalesce(sum(ct.meta_diaria), 0)::bigint n from contratos ct where ct.status = 'Ativo' and not ct.arquivado and ${fCt}`), P),
+    () => c.query(T(`select coalesce(sum(coalesce(p.meta_diaria, 0)), 0)::bigint n from projetos p join contratos ct on ct.id = p.contrato_id
+                     where p.status = 'Em andamento' and not p.arquivado and ct.status in ('Ativo', 'Em renovação') and ${fCt}`), P),
   ]);
   const meta = u.perfil === 'SUPORTE' ? Number(u.meta_diaria_paginas ?? 0) : Number(metaGeral.rows[0].n);
   out.producao = { hoje: Number(prodHoje.rows[0].n), meta_dia: meta, por_dia: prodDia.rows.map((x) => ({ ...x, meta })) };
 
   if (u.perfil === 'SUPORTE') {
-    const [lotes, tarefas, avisos] = await emSequencia([
-      () => c.query(`select l.id, l.codigo, l.etapa_atual, l.paginas_estimadas, l.paginas_digitalizadas, ct.codigo contrato
-                       from lotes l join contratos ct on ct.id = l.contrato_id
-                      where not l.arquivado and l.status = 'Em andamento'
-                        and (l.responsavel_id = app.usuario_id() or exists (select 1 from apontamentos a where a.lote_id = l.id and a.operador_id = app.usuario_id() and a.data > current_date - 7))
-                      order by l.etapa_desde limit 20`),
+    const [projetos, tarefas, avisos] = await emSequencia([
+      () => c.query(`select p.id, p.nome, p.cidade, p.uf, p.meta_diaria, r.paginas_hoje, ct.numero contrato,
+                            (select coalesce(sum(a.paginas), 0) from apontamentos a where a.projeto_id = p.id and a.operador_id = app.usuario_id() and a.data = current_date and not a.arquivado)::bigint minhas_hoje
+                       from projetos p join projetos_resumo r on r.id = p.id join contratos ct on ct.id = p.contrato_id
+                      where not p.arquivado and p.status in ('Planejado', 'Em andamento')
+                        and (p.responsavel_id = app.usuario_id()
+                             or exists (select 1 from projeto_equipe e where e.projeto_id = p.id and e.usuario_id = app.usuario_id() and not e.arquivado)
+                             or exists (select 1 from apontamentos a where a.projeto_id = p.id and a.operador_id = app.usuario_id() and a.data > current_date - 7))
+                      order by p.cidade, p.nome limit 20`),
       () => c.query(`select id, titulo, prazo, prioridade, status, prazo < current_date atrasada from tarefas
                       where responsavel_id = app.usuario_id() and status <> 'Feita' and not arquivado order by prazo limit 15`),
       () => c.query(`select id, tipo, prioridade, mensagem, tabela, registro_id, criado_em from avisos
                       where status <> 'Resolvido' and not arquivado and (adiado_ate is null or adiado_ate <= current_date)
                       order by criado_em desc limit 10`),
     ]);
-    Object.assign(out, { meus_lotes: lotes.rows, minhas_tarefas: tarefas.rows, meus_avisos: avisos.rows });
+    Object.assign(out, { meus_projetos: projetos.rows, minhas_tarefas: tarefas.rows, meus_avisos: avisos.rows });
     return out;
   }
 
   // ---------------- ADM e GERENTE
-  const [porMaquina, porOperador, saldos, lotesEtapa, medicoesAprovar, licitacoes, avisos] = await emSequencia([
+  const [porMaquina, porOperador, saldos, porProjeto, medicoesAprovar, licitacoes, avisos] = await emSequencia([
     () => c.query(T(`select coalesce(m.codigo, '—') maquina, sum(a.paginas)::bigint paginas from apontamentos a left join maquinas m on m.id = a.maquina_id
                      left join contratos ct on ct.id = a.contrato_id
                     where not a.arquivado and a.data between $1 and $2 and ${fCt} group by 1 order by 2 desc limit 10`), P),
@@ -68,9 +72,10 @@ export async function painelNegocio(c: pg.PoolClient, u: Usuario, f: FiltroPaine
                      from contratos_saldo s join clientes cl on cl.id = s.cliente_id join contratos ct on ct.id = s.id
                     where s.status in ('Ativo', 'Em renovação') and not ct.arquivado and ${fCt}
                     order by s.pct_consumido desc nulls last limit 15`), P),
-    () => c.query(T(`select etapa_atual etapa, count(*)::int n, coalesce(sum(paginas_estimadas), 0)::bigint paginas from lotes l
-                     join contratos ct on ct.id = l.contrato_id
-                    where not l.arquivado and l.status = 'Em andamento' and ${fCt} group by 1`), P),
+    () => c.query(T(`select p.id, p.nome, p.cidade, p.uf, p.meta_diaria, r.paginas_hoje, r.media_diaria,
+                            coalesce((select sum(a.paginas) from apontamentos a where a.projeto_id = p.id and not a.arquivado and a.data between $1 and $2), 0)::bigint paginas
+                       from projetos p join projetos_resumo r on r.id = p.id join contratos ct on ct.id = p.contrato_id
+                      where not p.arquivado and p.status = 'Em andamento' and ${fCt} order by 8 desc limit 12`), P),
     () => c.query(T(`select m.id, m.codigo, ct.numero contrato, m.periodo_fim, m.valor_bruto, m.status from medicoes m join contratos ct on ct.id = m.contrato_id
                     where not m.arquivado and m.status in ('Enviada para aprovação', 'Contestada') and ${fCt} order by m.criado_em limit 10`), P),
     () => c.query(`select id, codigo, orgao_nome, objeto, data_abertura, status from licitacoes
@@ -81,10 +86,9 @@ export async function painelNegocio(c: pg.PoolClient, u: Usuario, f: FiltroPaine
                       and (adiado_ate is null or adiado_ate <= current_date)
                     order by case prioridade when 'Crítica' then 0 else 1 end, criado_em desc limit 10`),
   ]);
-  const ordemEtapas = ['Recebido', 'Preparação', 'Digitalização', 'Indexação', 'Qualidade', 'Entrega'];
   Object.assign(out, {
     producao_maquina: porMaquina.rows, producao_operador: porOperador.rows, saldos_contratos: saldos.rows,
-    lotes_por_etapa: ordemEtapas.map((e) => lotesEtapa.rows.find((x) => x.etapa === e) ?? { etapa: e, n: 0, paginas: 0 }),
+    producao_projetos: porProjeto.rows,
     medicoes_aprovar: medicoesAprovar.rows, licitacoes_semana: licitacoes.rows, avisos_criticos: avisos.rows,
   });
 

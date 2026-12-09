@@ -197,6 +197,7 @@ registrar({
     { nome: 'valor_ja_recebido', rotulo: 'Valor já recebido', tipo: 'moeda', monetario: true, grupo: 'Histórico (implantação)' },
     { nome: 'status', rotulo: 'Status', tipo: 'opcao', opcoes: ['Rascunho', 'Ativo'], padrao: 'Rascunho', criarApenas: true, grupo: 'Identificação' },
     { nome: 'resumo_ia', rotulo: 'Resumo', tipo: 'texto_longo', oculto: true },
+    { nome: 'campos_extras', rotulo: 'Campos extras', tipo: 'json', oculto: true },
   ],
   lista: {
     from: `from contratos t join contratos_saldo s on s.id = t.id join clientes cl on cl.id = t.cliente_id`,
@@ -240,6 +241,7 @@ registrar({
   extras: `(select row_to_json(s) from contratos_saldo s where s.id = x.id) as saldo`,
   antesSalvar: (_c, d) => {
     if (d.retencoes === null) d.retencoes = '{}';
+    if (d.campos_extras === null) d.campos_extras = '{}';
     if (d.valor_total == null && d.paginas_contratadas != null && d.valor_pagina != null) {
       d.valor_total = Math.round(Number(d.paginas_contratadas) * Number(d.valor_pagina) * 100) / 100;
     }
@@ -344,32 +346,35 @@ registrar({
     { nome: 'contador_inicial', rotulo: 'Contador inicial', tipo: 'inteiro', obrigatorio: true, padrao: 0, criarApenas: true, grupo: 'Operação' },
     { nome: 'preventiva_dias', rotulo: 'Preventiva a cada (dias)', tipo: 'inteiro', grupo: 'Operação' },
     { nome: 'preventiva_paginas', rotulo: 'Preventiva a cada (páginas)', tipo: 'inteiro', grupo: 'Operação' },
-    { nome: 'contrato_id', rotulo: 'Contrato atual', tipo: 'ref', ref: 'contratos', grupo: 'Operação', criarApenas: true },
+    { nome: 'projeto_id', rotulo: 'Projeto (cidade) onde está', tipo: 'ref', ref: 'projetos', grupo: 'Operação' },
     { nome: 'unidade', rotulo: 'Unidade/local', tipo: 'texto', grupo: 'Operação', criarApenas: true },
     { nome: 'status', rotulo: 'Status', tipo: 'opcao', opcoes: ['Ativa', 'Inativa', 'Baixada'], padrao: 'Ativa', grupo: 'Operação', ajuda: '“Em manutenção” é automático com manutenção aberta' },
   ],
-  antesSalvar: (_c, d) => { if (d.contador_inicial != null) d.contador_atual = d.contador_inicial; },
+  antesSalvar: async (c, d) => {
+    if (d.contador_inicial != null) d.contador_atual = d.contador_inicial;
+    if (d.projeto_id) d.contrato_id = (await c.query(`select contrato_id from projetos where id = $1`, [d.projeto_id])).rows[0]?.contrato_id ?? null;
+  },
   lista: {
-    from: `from maquinas t join maquinas_indicadores i on i.id = t.id left join contratos ct on ct.id = t.contrato_id`,
+    from: `from maquinas t join maquinas_indicadores i on i.id = t.id left join contratos ct on ct.id = t.contrato_id left join projetos pj on pj.id = t.projeto_id`,
     colunas: {
       codigo: { sql: 't.codigo', rotulo: 'Código' }, tipo: { sql: 't.tipo', rotulo: 'Tipo' },
       modelo: { sql: `t.marca || ' ' || t.modelo`, rotulo: 'Marca/modelo' }, serie: { sql: 't.serie', rotulo: 'Série' },
       situacao: { sql: 't.situacao', rotulo: 'Situação' },
-      local: { sql: `coalesce(ct.numero, t.unidade)`, rotulo: 'Local/contrato' },
+      local: { sql: `coalesce(pj.nome || ' — ' || pj.cidade, ct.numero, t.unidade)`, rotulo: 'Projeto/local' },
       status: { sql: `case when t.arquivado then 'Arquivado' else t.status end`, rotulo: 'Status', tipo: 'status' },
       contador_atual: { sql: 't.contador_atual', rotulo: 'Contador', tipo: 'numero' },
       paginas_hoje: { sql: 'i.paginas_hoje', rotulo: 'Páginas hoje', tipo: 'numero' },
       proxima_preventiva: { sql: 'i.proxima_preventiva', rotulo: 'Próxima preventiva', tipo: 'data' },
     },
     busca: ['t.codigo', 't.marca', 't.modelo', 't.serie', 't.unidade'],
-    filtros: { status: (p) => `t.status = ${p}`, tipo: (p) => `t.tipo = ${p}`, contrato_id: (p) => `t.contrato_id = ${p}::uuid`, situacao: (p) => `t.situacao = ${p}` },
+    filtros: { status: (p) => `t.status = ${p}`, tipo: (p) => `t.tipo = ${p}`, contrato_id: (p) => `t.contrato_id = ${p}::uuid`, projeto_id: (p) => `t.projeto_id = ${p}::uuid`, situacao: (p) => `t.situacao = ${p}` },
     ordemPadrao: 't.codigo',
   },
   filtros: [
     { chave: 'status', rotulo: 'Status', tipo: 'selecao', opcoes: ops(STATUS_MAQ) },
     { chave: 'tipo', rotulo: 'Tipo', tipo: 'selecao', opcoes: ops(TIPOS_MAQ) },
     { chave: 'situacao', rotulo: 'Situação', tipo: 'selecao', opcoes: ops(['Própria', 'Alugada', 'Comodato']) },
-    { chave: 'contrato_id', rotulo: 'Contrato', tipo: 'selecao', ref: 'contratos' },
+    { chave: 'projeto_id', rotulo: 'Projeto', tipo: 'selecao', ref: 'projetos' },
   ],
   extras: `(select row_to_json(i) from maquinas_indicadores i where i.id = x.id) as indicadores`,
 });
@@ -444,143 +449,164 @@ registrar({
 });
 
 // ------------------------------------------------------------------ PRODUÇÃO (Módulo 7)
-const ETAPAS = ['Recebido', 'Preparação', 'Digitalização', 'Indexação', 'Qualidade', 'Entrega', 'Devolvido'];
+const STATUS_PROJETO = ['Planejado', 'Em andamento', 'Pausado', 'Concluído'];
+const TIPOS_CUSTO = ['Aluguel do local', 'Café da manhã', 'Alimentação', 'Hospedagem', 'Transporte', 'Salários', 'Material', 'Outro'];
 registrar({
-  nome: 'recebimentos', tabela: 'recebimentos', modulo: 'producao', singular: 'Recebimento', plural: 'Recebimentos',
-  rotulo: `t.protocolo`,
+  nome: 'projetos', tabela: 'projetos', modulo: 'projetos', singular: 'Projeto', plural: 'Projetos', rota: '/projetos', pai: 'contrato_id',
+  rotulo: `t.nome || ' — ' || t.cidade || '/' || t.uf`,
+  filtroOpcoes: `t.status in ('Planejado', 'Em andamento')`, ordemOpcoes: 't.cidade, t.nome',
   campos: [
-    { nome: 'contrato_id', rotulo: 'Contrato', tipo: 'ref', ref: 'contratos', obrigatorio: true, criarApenas: true, largura: 2 },
-    { nome: 'data', rotulo: 'Data', tipo: 'data', obrigatorio: true },
-    { nome: 'caixas', rotulo: 'Quantidade de caixas', tipo: 'inteiro', obrigatorio: true, criarApenas: true },
-    { nome: 'agrupar_por', rotulo: 'Caixas por lote', tipo: 'inteiro', padrao: 1, criarApenas: true, ajuda: '1 = um lote por caixa' },
-    { nome: 'paginas_estimadas_caixa', rotulo: 'Páginas estimadas por caixa', tipo: 'inteiro', criarApenas: true },
-    { nome: 'descricao', rotulo: 'Descrição / tipo documental', tipo: 'texto', largura: 3 },
-    { nome: 'recebido_de', rotulo: 'Recebido de (nome)', tipo: 'texto', obrigatorio: true },
-    { nome: 'recebido_por', rotulo: 'Recebido por', tipo: 'ref', ref: 'usuarios' },
+    { nome: 'codigo', rotulo: 'Código', tipo: 'texto', somenteLeitura: true, oculto: true },
+    { nome: 'contrato_id', rotulo: 'Contrato', tipo: 'ref', ref: 'contratos', obrigatorio: true, criarApenas: true, largura: 2, grupo: 'Projeto' },
+    { nome: 'nome', rotulo: 'Nome do projeto', tipo: 'texto', obrigatorio: true, grupo: 'Projeto', ajuda: 'Ex.: Arquivo Municipal, Secretaria de Saúde' },
+    { nome: 'cidade', rotulo: 'Cidade', tipo: 'texto', obrigatorio: true, grupo: 'Local' },
+    { nome: 'uf', rotulo: 'UF', tipo: 'uf', obrigatorio: true, opcoes: UFS, grupo: 'Local' },
+    { nome: 'endereco_local', rotulo: 'Endereço do local de trabalho', tipo: 'texto', grupo: 'Local' },
+    { nome: 'status', rotulo: 'Status', tipo: 'opcao', opcoes: STATUS_PROJETO, padrao: 'Planejado', obrigatorio: true, grupo: 'Projeto' },
+    { nome: 'inicio', rotulo: 'Início', tipo: 'data', grupo: 'Projeto' },
+    { nome: 'fim', rotulo: 'Fim previsto', tipo: 'data', grupo: 'Projeto' },
+    { nome: 'meta_diaria', rotulo: 'Meta diária (páginas)', tipo: 'inteiro', grupo: 'Metas' },
+    { nome: 'paginas_previstas', rotulo: 'Páginas previstas no projeto', tipo: 'inteiro', grupo: 'Metas' },
+    { nome: 'responsavel_id', rotulo: 'Gestor do projeto', tipo: 'ref', ref: 'usuarios', grupo: 'Projeto' },
+    { nome: 'observacoes', rotulo: 'Observações', tipo: 'texto_longo', largura: 3, grupo: 'Projeto' },
+    { nome: 'logo', rotulo: 'Logo do projeto', tipo: 'texto', oculto: true },
+    { nome: 'painel_ativo', rotulo: 'Painel público ativo', tipo: 'booleano', oculto: true },
+    { nome: 'painel_config', rotulo: 'Painel', tipo: 'json', oculto: true },
+    { nome: 'campos_extras', rotulo: 'Campos extras', tipo: 'json', oculto: true },
   ],
   lista: {
-    from: 'from recebimentos t join contratos c on c.id = t.contrato_id join clientes cl on cl.id = c.cliente_id',
+    from: `from projetos t join projetos_resumo r on r.id = t.id join contratos c on c.id = t.contrato_id join clientes cl on cl.id = c.cliente_id`,
     colunas: {
-      protocolo: { sql: 't.protocolo', rotulo: 'Protocolo' }, data: { sql: 't.data', rotulo: 'Data', tipo: 'data' },
-      contrato: { sql: 'c.numero', rotulo: 'Contrato' }, cliente: { sql: 'coalesce(cl.nome_fantasia, cl.razao_social)', rotulo: 'Cliente' },
-      caixas: { sql: 't.caixas', rotulo: 'Caixas', tipo: 'numero' },
-      lotes: { sql: '(select count(*)::int from lotes l where l.recebimento_id = t.id)', rotulo: 'Lotes', tipo: 'numero' },
-      descricao: { sql: 't.descricao', rotulo: 'Descrição' }, recebido_de: { sql: 't.recebido_de', rotulo: 'Recebido de' },
-      recebido_por: { sql: nomeUsuario('t.recebido_por'), rotulo: 'Recebido por' },
-    },
-    busca: ['t.protocolo', 'c.numero', 'cl.razao_social', 't.descricao'], ordemPadrao: 't.data desc, t.protocolo desc',
-    filtros: { contrato_id: (p) => `t.contrato_id = ${p}::uuid` },
-  },
-  filtros: [{ chave: 'contrato_id', rotulo: 'Contrato', tipo: 'selecao', ref: 'contratos' }],
-});
-
-registrar({
-  nome: 'lotes', tabela: 'lotes', modulo: 'lotes', singular: 'Lote', plural: 'Lotes', rota: '/lotes', pai: 'contrato_id',
-  rotulo: `t.codigo || ' — ' || (select numero from contratos c where c.id = t.contrato_id)`,
-  filtroOpcoes: `t.status = 'Em andamento'`, ordemOpcoes: 't.codigo desc',
-  campos: [
-    { nome: 'contrato_id', rotulo: 'Contrato', tipo: 'ref', ref: 'contratos', obrigatorio: true, criarApenas: true, largura: 2 },
-    { nome: 'descricao', rotulo: 'Descrição', tipo: 'texto', largura: 3 },
-    { nome: 'paginas_estimadas', rotulo: 'Páginas estimadas', tipo: 'inteiro' },
-    { nome: 'responsavel_id', rotulo: 'Responsável', tipo: 'ref', ref: 'usuarios' },
-    { nome: 'etapa_atual', rotulo: 'Etapa', tipo: 'opcao', opcoes: ETAPAS, padrao: 'Recebido' },
-    { nome: 'status', rotulo: 'Status', tipo: 'opcao', opcoes: ['Em andamento', 'Concluído', 'Cancelado'], padrao: 'Em andamento' },
-  ],
-  lista: {
-    from: `from lotes t join contratos c on c.id = t.contrato_id join clientes cl on cl.id = c.cliente_id`,
-    colunas: {
-      codigo: { sql: 't.codigo', rotulo: 'Código' }, contrato: { sql: 'c.numero', rotulo: 'Contrato' },
+      codigo: { sql: 't.codigo', rotulo: 'Código' },
+      nome: { sql: 't.nome', rotulo: 'Projeto' },
+      local: { sql: `t.cidade || '/' || t.uf`, rotulo: 'Cidade' },
+      contrato: { sql: 'c.numero', rotulo: 'Contrato' },
       cliente: { sql: 'coalesce(cl.nome_fantasia, cl.razao_social)', rotulo: 'Cliente' },
-      etapa_atual: { sql: 't.etapa_atual', rotulo: 'Etapa', tipo: 'status' },
-      dias_etapa: { sql: '(current_date - t.etapa_desde::date)', rotulo: 'Dias na etapa', tipo: 'numero' },
-      paginas_estimadas: { sql: 't.paginas_estimadas', rotulo: 'Estimadas', tipo: 'numero' },
-      paginas_digitalizadas: { sql: 't.paginas_digitalizadas', rotulo: 'Digitalizadas', tipo: 'numero' },
-      paginas_aprovadas: { sql: 't.paginas_aprovadas', rotulo: 'Aprovadas', tipo: 'numero' },
-      paginas_reprovadas: { sql: 't.paginas_reprovadas', rotulo: 'Reprovadas', tipo: 'numero' },
-      responsavel: { sql: nomeUsuario('t.responsavel_id'), rotulo: 'Responsável' },
       status: { sql: `case when t.arquivado then 'Arquivado' else t.status end`, rotulo: 'Status', tipo: 'status' },
+      paginas_hoje: { sql: 'r.paginas_hoje', rotulo: 'Hoje', tipo: 'numero' },
+      media_diaria: { sql: 'r.media_diaria', rotulo: 'Média/dia', tipo: 'numero' },
+      meta_diaria: { sql: 't.meta_diaria', rotulo: 'Meta/dia', tipo: 'numero' },
+      paginas_produzidas: { sql: 'r.paginas_produzidas', rotulo: 'Produzidas', tipo: 'numero' },
+      pessoas: { sql: 'r.pessoas', rotulo: 'Pessoas', tipo: 'numero' },
+      maquinas: { sql: 'r.maquinas', rotulo: 'Máquinas', tipo: 'numero' },
+      custo_mes: { sql: 'r.custo_mes', rotulo: 'Custo do mês', tipo: 'moeda', monetario: true },
+      responsavel: { sql: nomeUsuario('t.responsavel_id'), rotulo: 'Gestor' },
     },
-    busca: ['t.codigo', 'c.numero', 'cl.razao_social', 't.descricao'],
+    busca: ['t.nome', 't.cidade', 't.codigo', 'c.numero', 'cl.razao_social', 'cl.nome_fantasia'],
     filtros: {
-      etapa: (p) => `t.etapa_atual = ${p}`, contrato_id: (p) => `t.contrato_id = ${p}::uuid`, status: (p) => `t.status = ${p}`,
-      parados: (p) => `(${p} = 'sim') = (t.etapa_desde < now() - make_interval(days => app.config_num('avisos.lote_parado_dias', 5)::int) and t.status = 'Em andamento')`,
+      status: (p) => `t.status = ${p}`, contrato_id: (p) => `t.contrato_id = ${p}::uuid`, uf: (p) => `t.uf = ${p}`,
+      responsavel_id: (p) => `t.responsavel_id = ${p}::uuid`,
     },
-    ordemPadrao: 't.codigo desc',
+    ordemPadrao: `array_position(array['Em andamento','Planejado','Pausado','Concluído'], t.status), t.cidade, t.nome`,
   },
   filtros: [
-    { chave: 'etapa', rotulo: 'Etapa', tipo: 'selecao', opcoes: ops(ETAPAS) },
+    { chave: 'status', rotulo: 'Status', tipo: 'selecao', opcoes: ops(STATUS_PROJETO) },
     { chave: 'contrato_id', rotulo: 'Contrato', tipo: 'selecao', ref: 'contratos' },
-    { chave: 'status', rotulo: 'Status', tipo: 'selecao', opcoes: ops(['Em andamento', 'Concluído', 'Cancelado']) },
-    { chave: 'parados', rotulo: 'Parados', tipo: 'selecao', opcoes: SIM_NAO },
+    { chave: 'uf', rotulo: 'UF', tipo: 'selecao', opcoes: ops(UFS) },
+    { chave: 'responsavel_id', rotulo: 'Gestor', tipo: 'selecao', ref: 'usuarios' },
   ],
-  extras: `(select row_to_json(s) from contratos_saldo s where s.id = x.contrato_id) as contrato_saldo,
-           (select coalesce(nome_fantasia, razao_social) from clientes cl join contratos c on c.cliente_id = cl.id where c.id = x.contrato_id) as cliente_nome,
-           (select protocolo from recebimentos r where r.id = x.recebimento_id) as protocolo`,
+  extras: `(select row_to_json(r) from projetos_resumo r where r.id = x.id) as resumo,
+           (select row_to_json(s) from contratos_saldo s where s.id = x.contrato_id) as contrato_saldo,
+           (select numero from contratos c where c.id = x.contrato_id) as contrato_numero,
+           (select coalesce(nome_fantasia, razao_social) from clientes cl join contratos c on c.cliente_id = cl.id where c.id = x.contrato_id) as cliente_nome`,
+  antesSalvar: (_c, d) => {
+    for (const k of ['painel_config', 'campos_extras']) if (d[k] === null) d[k] = '{}';
+    if (typeof d.logo === 'string' && d.logo && !/^data:image\/(png|jpe?g|svg\+xml|webp|gif);base64,/.test(d.logo)) throw new ErroHttp(400, 'Logo: envie uma imagem PNG, JPG, SVG ou WebP');
+    if (typeof d.logo === 'string' && d.logo.length > 1_500_000) throw new ErroHttp(400, 'Logo muito grande (máximo 1 MB)');
+  },
 });
 
 registrar({
-  nome: 'apontamentos', tabela: 'apontamentos', modulo: 'producao', singular: 'Apontamento', plural: 'Apontamentos', pai: 'lote_id',
+  nome: 'projeto_equipe', tabela: 'projeto_equipe', modulo: 'projetos', singular: 'Pessoa', plural: 'Equipe do projeto', pai: 'projeto_id',
+  rotulo: 't.nome',
+  campos: [
+    { nome: 'projeto_id', rotulo: 'Projeto', tipo: 'ref', ref: 'projetos', obrigatorio: true, criarApenas: true },
+    { nome: 'usuario_id', rotulo: 'Usuário do sistema', tipo: 'ref', ref: 'usuarios', ajuda: 'Escolha se a pessoa tem login (a produção dela aparece no painel)' },
+    { nome: 'nome', rotulo: 'Nome', tipo: 'texto', ajuda: 'Preenchido pelo usuário, se escolhido' },
+    { nome: 'funcao_id', rotulo: 'Função', tipo: 'ref', ref: 'funcoes' },
+    { nome: 'telefone', rotulo: 'Telefone', tipo: 'telefone' },
+    { nome: 'inicio', rotulo: 'Entrou em', tipo: 'data' },
+    { nome: 'fim', rotulo: 'Saiu em', tipo: 'data' },
+    { nome: 'mostrar_no_painel', rotulo: 'Pode aparecer no painel público', tipo: 'booleano', padrao: true },
+  ],
+  lista: {
+    from: 'from projeto_equipe t left join funcoes f on f.id = t.funcao_id',
+    colunas: {
+      nome: { sql: 't.nome', rotulo: 'Nome' }, funcao: { sql: 'f.nome', rotulo: 'Função' },
+      login: { sql: `case when t.usuario_id is null then 'Sem login' else 'Com login' end`, rotulo: 'Acesso' },
+      telefone: { sql: 't.telefone', rotulo: 'Telefone' },
+      inicio: { sql: 't.inicio', rotulo: 'Entrou em', tipo: 'data' }, fim: { sql: 't.fim', rotulo: 'Saiu em', tipo: 'data' },
+      producao_mes: { sql: `(select coalesce(sum(a.paginas), 0) from apontamentos a where a.projeto_id = t.projeto_id and a.operador_id = t.usuario_id and not a.arquivado and a.data >= date_trunc('month', current_date))`, rotulo: 'Páginas no mês', tipo: 'numero' },
+    },
+    busca: ['t.nome', 'f.nome'], ordemPadrao: 'f.nome nulls last, t.nome',
+  },
+});
+
+registrar({
+  nome: 'projeto_custos', tabela: 'projeto_custos', modulo: 'projetos', singular: 'Custo', plural: 'Custos do local', pai: 'projeto_id',
+  rotulo: `t.tipo || coalesce(' — ' || t.descricao, '')`,
+  campos: [
+    { nome: 'projeto_id', rotulo: 'Projeto', tipo: 'ref', ref: 'projetos', obrigatorio: true, criarApenas: true },
+    { nome: 'tipo', rotulo: 'Tipo', tipo: 'opcao', opcoes: TIPOS_CUSTO, obrigatorio: true },
+    { nome: 'descricao', rotulo: 'Descrição', tipo: 'texto', largura: 2 },
+    { nome: 'valor', rotulo: 'Valor', tipo: 'moeda', obrigatorio: true, monetario: true },
+    { nome: 'recorrencia', rotulo: 'Recorrência', tipo: 'opcao', opcoes: ['Mensal', 'Único'], padrao: 'Mensal', obrigatorio: true },
+    { nome: 'dia_vencimento', rotulo: 'Dia do pagamento', tipo: 'inteiro', visivelSe: { campo: 'recorrencia', valores: ['Mensal'] } },
+    { nome: 'inicio', rotulo: 'A partir de', tipo: 'data', obrigatorio: true },
+    { nome: 'fim', rotulo: 'Até', tipo: 'data', visivelSe: { campo: 'recorrencia', valores: ['Mensal'] } },
+  ],
+  lista: {
+    from: 'from projeto_custos t',
+    colunas: {
+      tipo: { sql: 't.tipo', rotulo: 'Tipo' }, descricao: { sql: 't.descricao', rotulo: 'Descrição' },
+      valor: { sql: 't.valor', rotulo: 'Valor', tipo: 'moeda', monetario: true }, recorrencia: { sql: 't.recorrencia', rotulo: 'Recorrência' },
+      dia: { sql: 't.dia_vencimento', rotulo: 'Dia', tipo: 'numero' },
+      inicio: { sql: 't.inicio', rotulo: 'A partir de', tipo: 'data' }, fim: { sql: 't.fim', rotulo: 'Até', tipo: 'data' },
+    },
+    busca: ['t.tipo', 't.descricao'], ordemPadrao: 't.recorrencia, t.tipo',
+  },
+});
+
+registrar({
+  nome: 'apontamentos', tabela: 'apontamentos', modulo: 'producao', singular: 'Lançamento', plural: 'Produção lançada', pai: 'projeto_id',
   rotulo: `t.paginas || ' páginas em ' || to_char(t.data, 'DD/MM/YYYY')`,
   campos: [
-    { nome: 'lote_id', rotulo: 'Lote', tipo: 'ref', ref: 'lotes', obrigatorio: true, largura: 2 },
+    { nome: 'projeto_id', rotulo: 'Projeto (cidade)', tipo: 'ref', ref: 'projetos', obrigatorio: true, largura: 2 },
     { nome: 'maquina_id', rotulo: 'Máquina', tipo: 'ref', ref: 'maquinas' },
+    { nome: 'operador_id', rotulo: 'Operador', tipo: 'ref', ref: 'usuarios' },
     { nome: 'data', rotulo: 'Data', tipo: 'data' },
     { nome: 'turno', rotulo: 'Turno', tipo: 'opcao', opcoes: ['Manhã', 'Tarde', 'Noite'] },
     { nome: 'paginas', rotulo: 'Páginas', tipo: 'inteiro', obrigatorio: true },
     { nome: 'imagens', rotulo: 'Imagens', tipo: 'inteiro' },
     { nome: 'horas', rotulo: 'Horas trabalhadas', tipo: 'numero' },
-    { nome: 'motivo_edicao', rotulo: 'Motivo da edição', tipo: 'texto', largura: 3, ajuda: 'Obrigatório ao editar apontamento de outro dia ou de outra pessoa' },
+    { nome: 'observacao', rotulo: 'Observação', tipo: 'texto', largura: 3 },
+    { nome: 'motivo_edicao', rotulo: 'Motivo da edição', tipo: 'texto', largura: 3, ajuda: 'Obrigatório ao editar lançamento de outro dia ou de outra pessoa' },
   ],
   lista: {
-    from: `from apontamentos t join lotes l on l.id = t.lote_id join contratos c on c.id = t.contrato_id left join maquinas m on m.id = t.maquina_id`,
+    from: `from apontamentos t join contratos c on c.id = t.contrato_id left join projetos p on p.id = t.projeto_id left join maquinas m on m.id = t.maquina_id`,
     colunas: {
       data: { sql: 't.data', rotulo: 'Data', tipo: 'data' }, turno: { sql: 't.turno', rotulo: 'Turno' },
-      lote: { sql: 'l.codigo', rotulo: 'Lote' }, contrato: { sql: 'c.numero', rotulo: 'Contrato' },
+      projeto: { sql: `coalesce(p.nome || ' — ' || p.cidade, 'Histórico importado')`, rotulo: 'Projeto' }, contrato: { sql: 'c.numero', rotulo: 'Contrato' },
       maquina: { sql: 'm.codigo', rotulo: 'Máquina' }, operador: { sql: nomeUsuario('t.operador_id'), rotulo: 'Operador' },
       paginas: { sql: 't.paginas', rotulo: 'Páginas', tipo: 'numero' }, imagens: { sql: 't.imagens', rotulo: 'Imagens', tipo: 'numero' },
       horas: { sql: 't.horas', rotulo: 'Horas', tipo: 'numero' },
       produtividade: { sql: 'round(t.paginas / nullif(t.horas, 0))', rotulo: 'Páginas/hora', tipo: 'numero' },
     },
-    busca: ['l.codigo', 'c.numero', 'm.codigo'],
+    busca: ['p.nome', 'p.cidade', 'c.numero', 'm.codigo'],
     filtros: {
-      contrato_id: (p) => `t.contrato_id = ${p}::uuid`, maquina_id: (p) => `t.maquina_id = ${p}::uuid`,
+      contrato_id: (p) => `t.contrato_id = ${p}::uuid`, projeto_id: (p) => `t.projeto_id = ${p}::uuid`, maquina_id: (p) => `t.maquina_id = ${p}::uuid`,
       operador_id: (p) => `t.operador_id = ${p}::uuid`, de: (p) => `t.data >= ${p}::date`, ate: (p) => `t.data <= ${p}::date`,
       meus: (p) => `(${p} <> 'sim' or t.operador_id = app.usuario_id())`,
     },
     ordemPadrao: 't.data desc, t.criado_em desc',
   },
   filtros: [
+    { chave: 'projeto_id', rotulo: 'Projeto', tipo: 'selecao', ref: 'projetos' },
     { chave: 'contrato_id', rotulo: 'Contrato', tipo: 'selecao', ref: 'contratos' },
     { chave: 'maquina_id', rotulo: 'Máquina', tipo: 'selecao', ref: 'maquinas' },
     { chave: 'operador_id', rotulo: 'Operador', tipo: 'selecao', ref: 'usuarios' },
     { chave: 'de', rotulo: 'De', tipo: 'data' }, { chave: 'ate', rotulo: 'Até', tipo: 'data' },
   ],
-});
-
-registrar({
-  nome: 'qualidade', tabela: 'controle_qualidade', modulo: 'producao', singular: 'Controle de qualidade', plural: 'Controle de qualidade', pai: 'lote_id',
-  rotulo: `'CQ ' || to_char(t.data, 'DD/MM/YYYY')`,
-  campos: [
-    { nome: 'lote_id', rotulo: 'Lote', tipo: 'ref', ref: 'lotes', obrigatorio: true, criarApenas: true, largura: 2 },
-    { nome: 'data', rotulo: 'Data', tipo: 'data' },
-    { nome: 'amostra', rotulo: 'Amostra verificada', tipo: 'inteiro' },
-    { nome: 'aprovadas', rotulo: 'Páginas aprovadas', tipo: 'inteiro', obrigatorio: true },
-    { nome: 'reprovadas', rotulo: 'Páginas reprovadas', tipo: 'inteiro', padrao: 0 },
-    { nome: 'motivos', rotulo: 'Motivos da reprovação', tipo: 'json', largura: 3, opcoes: ['Ilegível', 'Cortada', 'Torta', 'Faltando', 'Indexação errada'] },
-    { nome: 'observacao', rotulo: 'Observação', tipo: 'texto_longo', largura: 3 },
-  ],
-  lista: {
-    from: 'from controle_qualidade t join lotes l on l.id = t.lote_id join contratos c on c.id = l.contrato_id',
-    colunas: {
-      data: { sql: 't.data', rotulo: 'Data', tipo: 'data' }, lote: { sql: 'l.codigo', rotulo: 'Lote' },
-      contrato: { sql: 'c.numero', rotulo: 'Contrato' }, amostra: { sql: 't.amostra', rotulo: 'Amostra', tipo: 'numero' },
-      aprovadas: { sql: 't.aprovadas', rotulo: 'Aprovadas', tipo: 'numero' }, reprovadas: { sql: 't.reprovadas', rotulo: 'Reprovadas', tipo: 'numero' },
-      motivos: { sql: `(select string_agg(x, ', ') from jsonb_array_elements_text(t.motivos) x)`, rotulo: 'Motivos' },
-      usuario: { sql: nomeUsuario('t.usuario_id'), rotulo: 'Conferido por' },
-    },
-    busca: ['l.codigo', 'c.numero', 't.observacao'], ordemPadrao: 't.data desc, t.criado_em desc',
-    filtros: { contrato_id: (p) => `l.contrato_id = ${p}::uuid` },
-  },
 });
 
 registrar({
@@ -609,20 +635,20 @@ registrar({
   campos: [
     { nome: 'tipo', rotulo: 'Tipo', tipo: 'opcao', opcoes: ['Falta de energia', 'Falha de equipamento', 'Documento danificado', 'Falta de material', 'Ausência de operador', 'Outro'], obrigatorio: true },
     { nome: 'data', rotulo: 'Data e hora', tipo: 'datahora' },
-    { nome: 'lote_id', rotulo: 'Lote afetado', tipo: 'ref', ref: 'lotes' },
+    { nome: 'projeto_id', rotulo: 'Projeto afetado', tipo: 'ref', ref: 'projetos' },
     { nome: 'maquina_id', rotulo: 'Máquina afetada', tipo: 'ref', ref: 'maquinas' },
     { nome: 'tempo_perdido_min', rotulo: 'Tempo perdido (min)', tipo: 'inteiro' },
     { nome: 'descricao', rotulo: 'Descrição', tipo: 'texto_longo', obrigatorio: true, largura: 3 },
   ],
   lista: {
-    from: 'from ocorrencias t left join lotes l on l.id = t.lote_id left join maquinas m on m.id = t.maquina_id',
+    from: 'from ocorrencias t left join projetos l on l.id = t.projeto_id left join maquinas m on m.id = t.maquina_id',
     colunas: {
       data: { sql: 't.data', rotulo: 'Data', tipo: 'datahora' }, tipo: { sql: 't.tipo', rotulo: 'Tipo' },
-      descricao: { sql: 't.descricao', rotulo: 'Descrição' }, lote: { sql: 'l.codigo', rotulo: 'Lote' },
+      descricao: { sql: 't.descricao', rotulo: 'Descrição' }, projeto: { sql: `l.nome || ' — ' || l.cidade`, rotulo: 'Projeto' },
       maquina: { sql: 'm.codigo', rotulo: 'Máquina' }, tempo: { sql: 't.tempo_perdido_min', rotulo: 'Tempo perdido (min)', tipo: 'numero' },
       usuario: { sql: nomeUsuario('t.usuario_id'), rotulo: 'Registrada por' },
     },
-    busca: ['t.descricao', 't.tipo', 'l.codigo', 'm.codigo'], ordemPadrao: 't.data desc',
+    busca: ['t.descricao', 't.tipo', 'l.nome', 'm.codigo'], ordemPadrao: 't.data desc',
   },
 });
 
@@ -680,21 +706,21 @@ registrar({
   campos: [
     { nome: 'medicao_id', rotulo: 'Medição', tipo: 'ref', ref: 'medicoes', obrigatorio: true, criarApenas: true },
     { nome: 'tipo', rotulo: 'Tipo', tipo: 'opcao', opcoes: ['paginas', 'excedente', 'servico'], obrigatorio: true, padrao: 'servico' },
-    { nome: 'lote_id', rotulo: 'Lote', tipo: 'ref', ref: 'lotes' },
+    { nome: 'projeto_id', rotulo: 'Projeto', tipo: 'ref', ref: 'projetos' },
     { nome: 'descricao', rotulo: 'Descrição', tipo: 'texto', obrigatorio: true, largura: 2 },
     { nome: 'unidade', rotulo: 'Unidade', tipo: 'texto', padrao: 'página' },
     { nome: 'quantidade', rotulo: 'Quantidade', tipo: 'numero', obrigatorio: true },
     { nome: 'valor_unitario', rotulo: 'Valor unitário', tipo: 'moeda', obrigatorio: true, monetario: true },
   ],
   lista: {
-    from: 'from itens_medicao t left join lotes l on l.id = t.lote_id',
+    from: 'from itens_medicao t left join projetos l on l.id = t.projeto_id',
     colunas: {
-      descricao: { sql: 't.descricao', rotulo: 'Descrição' }, lote: { sql: 'l.codigo', rotulo: 'Lote' },
+      descricao: { sql: 't.descricao', rotulo: 'Descrição' }, projeto: { sql: `l.nome || ' — ' || l.cidade`, rotulo: 'Projeto' },
       unidade: { sql: 't.unidade', rotulo: 'Unidade' }, quantidade: { sql: 't.quantidade', rotulo: 'Quantidade', tipo: 'numero' },
       valor_unitario: { sql: 't.valor_unitario', rotulo: 'Valor unitário', tipo: 'moeda', monetario: true },
       total: { sql: 't.total', rotulo: 'Total', tipo: 'moeda', monetario: true },
     },
-    busca: ['t.descricao', 'l.codigo'], ordemPadrao: `array_position(array['paginas','excedente','servico'], t.tipo), l.codigo`,
+    busca: ['t.descricao', 'l.nome'], ordemPadrao: `array_position(array['paginas','excedente','servico'], t.tipo), l.codigo`,
   },
 });
 
@@ -1472,3 +1498,58 @@ registrar({
 });
 
 export type { Campo, FiltroFront };
+
+// ------------------------------------------------------------------ EQUIPE E PERSONALIZAÇÃO
+registrar({
+  nome: 'funcoes', tabela: 'funcoes', modulo: 'usuarios', singular: 'Função', plural: 'Funções da equipe',
+  rotulo: 't.nome', filtroOpcoes: 't.ativa', ordemOpcoes: 't.nome',
+  campos: [
+    { nome: 'nome', rotulo: 'Nome da função', tipo: 'texto', obrigatorio: true },
+    { nome: 'descricao', rotulo: 'O que faz', tipo: 'texto', largura: 2 },
+    { nome: 'ativa', rotulo: 'Ativa', tipo: 'booleano', padrao: true },
+  ],
+  lista: {
+    from: 'from funcoes t',
+    colunas: {
+      nome: { sql: 't.nome', rotulo: 'Função' }, descricao: { sql: 't.descricao', rotulo: 'O que faz' },
+      pessoas: { sql: `(select count(*)::int from usuarios_nomes u where u.funcao_id = t.id and u.ativo) + (select count(*)::int from projeto_equipe e where e.funcao_id = t.id and e.usuario_id is null and not e.arquivado)`, rotulo: 'Pessoas', tipo: 'numero' },
+      ativa: { sql: `case when t.ativa then 'Ativa' else 'Inativa' end`, rotulo: 'Situação', tipo: 'status' },
+    },
+    busca: ['t.nome', 't.descricao'], ordemPadrao: 't.nome',
+  },
+});
+
+registrar({
+  nome: 'campos_extras', tabela: 'campos_extras', modulo: 'configuracoes', singular: 'Campo extra', plural: 'Campos extras',
+  rotulo: 't.rotulo', ordemOpcoes: 't.ordem, t.rotulo',
+  campos: [
+    { nome: 'tabela', rotulo: 'Onde aparece', tipo: 'opcao', opcoes: ['contratos', 'projetos'], obrigatorio: true, padrao: 'contratos', criarApenas: true },
+    { nome: 'rotulo', rotulo: 'Nome do campo', tipo: 'texto', obrigatorio: true, largura: 2 },
+    { nome: 'chave', rotulo: 'Identificador', tipo: 'texto', criarApenas: true, ajuda: 'Gerado a partir do nome, se ficar em branco' },
+    { nome: 'tipo', rotulo: 'Tipo', tipo: 'opcao', opcoes: ['texto', 'texto_longo', 'numero', 'moeda', 'data', 'lista', 'sim_nao'], obrigatorio: true, padrao: 'texto' },
+    { nome: 'opcoes', rotulo: 'Opções da lista', tipo: 'json', largura: 3, ajuda: 'Uma por linha (só para o tipo lista)', visivelSe: { campo: 'tipo', valores: ['lista'] } },
+    { nome: 'obrigatorio', rotulo: 'Obrigatório', tipo: 'booleano' },
+    { nome: 'ajuda', rotulo: 'Texto de ajuda', tipo: 'texto', largura: 2 },
+    { nome: 'ordem', rotulo: 'Ordem', tipo: 'inteiro', padrao: 0 },
+    { nome: 'ativo', rotulo: 'Ativo', tipo: 'booleano', padrao: true },
+  ],
+  antesSalvar: (_c, d) => {
+    if (!d.chave && typeof d.rotulo === 'string') {
+      d.chave = d.rotulo.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'c_$1').slice(0, 40) || 'campo';
+    }
+    if (d.opcoes !== undefined) {
+      const v = typeof d.opcoes === 'string' ? (() => { try { return JSON.parse(d.opcoes as string); } catch { return (d.opcoes as string).split('\n'); } })() : d.opcoes;
+      d.opcoes = Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : null;
+    }
+  },
+  lista: {
+    from: 'from campos_extras t',
+    colunas: {
+      tabela: { sql: 'initcap(t.tabela)', rotulo: 'Onde' }, rotulo: { sql: 't.rotulo', rotulo: 'Campo' }, tipo: { sql: 't.tipo', rotulo: 'Tipo' },
+      obrigatorio: { sql: `case when t.obrigatorio then 'Sim' else 'Não' end`, rotulo: 'Obrigatório' }, ordem: { sql: 't.ordem', rotulo: 'Ordem', tipo: 'numero' },
+      ativo: { sql: `case when t.ativo then 'Ativo' else 'Inativo' end`, rotulo: 'Situação', tipo: 'status' },
+    },
+    busca: ['t.rotulo', 't.chave'], ordemPadrao: 't.tabela, t.ordem, t.rotulo',
+    filtros: { tabela: (p) => `t.tabela = ${p}` },
+  },
+});

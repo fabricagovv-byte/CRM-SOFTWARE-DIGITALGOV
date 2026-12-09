@@ -20,11 +20,12 @@ import { rotasComunicacao } from './routes/comunicacao.js';
 import { rotasRelatorios } from './routes/relatorios.js';
 import { rotasImportacao } from './routes/importacao.js';
 import { rotasPortal } from './routes/portal.js';
+import { rotasGerador } from './routes/gerador.js';
 import { iniciarAgendador } from './agendador.js';
 import './recursos/definicoes.js';
 
 export async function criarApp() {
-  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' }, trustProxy: true, bodyLimit: 2 * 1024 * 1024 });
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' }, trustProxy: true, bodyLimit: 8 * 1024 * 1024 });
   await app.register(cookie);
   await app.register(multipart, { limits: { files: 1 } });
 
@@ -68,6 +69,7 @@ export async function criarApp() {
   await app.register(rotasRelatorios);
   await app.register(rotasImportacao);
   await app.register(rotasPortal);
+  await app.register(rotasGerador);
 
   app.get('/api/saude', async () => {
     await pool.query('select 1');

@@ -6,6 +6,7 @@ import ExcelJS from 'exceljs';
 import { z } from 'zod';
 import { comContexto, ErroHttp, exigirPermissao, pode, type Usuario } from '../db.js';
 import { enviarEmail } from '../lib/email.js';
+import { marcaEmpresa, relatorioCsv, relatorioDocx, relatorioPdf, type Marca } from '../lib/exportar.js';
 
 // ---------------------------------------------------------------- utilitários de formatação
 export const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]!));
@@ -21,18 +22,22 @@ const tabela = (cab: string[], linhas: string[][]) =>
   `<table class="itens"><thead><tr>${cab.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${
     linhas.map((l) => `<tr>${l.map((x) => `<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 
-/** Substitui {{variavel}}. Valores são escapados; variáveis terminadas em _tabela/_lista já vêm em HTML seguro. */
+/** Substitui {{variavel}}. Valores são escapados; variáveis terminadas em _tabela/_lista/_html já vêm em HTML seguro. */
 export function preencher(modelo: string, vars: Record<string, string>) {
   return modelo.replace(/\{\{\s*([a-z0-9_]+)\s*\}\}/gi, (_m, k: string) => {
     if (!(k in vars)) return `<span class="faltando">{{${esc(k)}}}</span>`;
-    return /_(tabela|lista)$/.test(k) ? vars[k] : esc(vars[k]);
+    return /_(tabela|lista|html)$/.test(k) ? vars[k] : esc(vars[k]);
   });
 }
 
 export async function empresa(c: pg.PoolClient) {
   const r = await c.query(`select app.config('empresa.razao_social') #>> '{}' nome, app.config('empresa.cnpj') #>> '{}' cnpj,
-                                  app.config('empresa.endereco') #>> '{}' endereco`);
-  return { empresa_nome: r.rows[0].nome ?? 'DIGITALGOV', empresa_cnpj: r.rows[0].cnpj ?? '', empresa_endereco: r.rows[0].endereco ?? '' };
+                                  app.config('empresa.endereco') #>> '{}' endereco, app.config('empresa.telefone') #>> '{}' telefone,
+                                  app.config('empresa.email') #>> '{}' email, nullif(app.config('empresa.logo') #>> '{}', '') logo`);
+  const logo = r.rows[0].logo && /^data:image\/[a-z+]+;base64,[A-Za-z0-9+/=]+$/.test(r.rows[0].logo) ? r.rows[0].logo : null;
+  return { empresa_nome: r.rows[0].nome ?? 'DIGITALGOV', empresa_cnpj: r.rows[0].cnpj ?? '', empresa_endereco: r.rows[0].endereco ?? '',
+    empresa_telefone: r.rows[0].telefone ?? '', empresa_email: r.rows[0].email ?? '',
+    logo_html: logo ? `<img class="logo" src="${logo}" alt="" style="max-height:60px">` : '' };
 }
 
 // ---------------------------------------------------------------- variáveis de cada documento
@@ -73,31 +78,22 @@ export const DOCUMENTOS: Record<string, Montador> = {
   proposta_comercial: {
     modulo: 'propostas', tabela: 'propostas',
     vars: async (c, id) => {
-      const p = (await c.query(`select p.*, cl.razao_social, ct.nome contato from propostas p join clientes cl on cl.id = p.cliente_id
+      const p = (await c.query(`select p.*, cl.razao_social, cl.cnpj_cpf, cl.cidade, cl.uf, ct.nome contato, ct.cargo contato_cargo,
+                                       (select nome from usuarios_nomes n where n.id = p.responsavel_id) responsavel
+                                  from propostas p join clientes cl on cl.id = p.cliente_id
                                   left join contatos ct on ct.id = p.contato_id where p.id = $1`, [id])).rows[0];
       if (!p) throw new ErroHttp(404, 'Proposta não encontrada');
       const itens = (await c.query(`select servico, unidade, quantidade, valor_unitario, desconto, total from itens_proposta
                                      where proposta_id = $1 and not arquivado order by criado_em`, [id])).rows;
       return {
-        proposta_codigo: p.codigo, cliente_nome: p.razao_social, contato_nome: p.contato ?? '', data: dt(p.data), validade: dt(p.validade),
+        proposta_codigo: p.codigo, cliente_nome: p.razao_social, cliente_cnpj: p.cnpj_cpf ?? '', cliente_cidade: p.cidade ? `${p.cidade}/${p.uf}` : '',
+        contato_nome: p.contato ?? '', contato_cargo: p.contato_cargo ?? '', responsavel_nome: p.responsavel ?? '',
+        data: dt(p.data), validade: dt(p.validade), data_extenso: new Date(String(p.data instanceof Date ? p.data.toISOString() : p.data).slice(0, 10) + 'T12:00:00')
+          .toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' }),
         itens_tabela: tabela(['Serviço', 'Unidade', 'Quantidade', 'Valor unitário', 'Desconto', 'Total'],
           itens.map((i) => [i.servico, i.unidade, n0(i.quantidade), brl(i.valor_unitario), `${n4(i.desconto)}%`, brl(i.total)])),
         valor_total: brl(p.valor_total), condicoes_pagamento: p.condicoes_pagamento ?? '', prazo_execucao: p.prazo_execucao ?? '',
         observacoes: p.observacoes ?? '',
-      };
-    },
-  },
-  termo_recebimento: {
-    modulo: 'producao', tabela: 'recebimentos',
-    vars: async (c, id) => {
-      const r = (await c.query(`select r.*, ct.numero, cl.razao_social, u.nome recebedor from recebimentos r join contratos ct on ct.id = r.contrato_id
-                                  join clientes cl on cl.id = ct.cliente_id left join usuarios_nomes u on u.id = r.recebido_por where r.id = $1`, [id])).rows[0];
-      if (!r) throw new ErroHttp(404, 'Recebimento não encontrado');
-      const lotes = (await c.query(`select codigo, paginas_estimadas from lotes where recebimento_id = $1 order by codigo`, [id])).rows;
-      return {
-        protocolo: r.protocolo, data: dt(r.data), cliente_nome: r.razao_social, contrato_numero: r.numero, caixas: n0(r.caixas),
-        descricao: r.descricao ?? '', recebido_de: r.recebido_de ?? '', recebido_por: r.recebedor ?? '',
-        lotes_lista: `<ul>${lotes.map((l) => `<li>${esc(l.codigo)}${l.paginas_estimadas ? ` — ${esc(n0(l.paginas_estimadas))} páginas estimadas` : ''}</li>`).join('')}</ul>`,
       };
     },
   },
@@ -140,21 +136,21 @@ export async function montarDocumento(c: pg.PoolClient, chave: string, id: strin
 }
 
 // ---------------------------------------------------------------- catálogo de relatórios
-interface Filtros { inicio: string; fim: string; cliente: string | null; contrato: string | null; operador: string | null; maquina: string | null }
+interface Filtros { inicio: string; fim: string; cliente: string | null; contrato: string | null; operador: string | null; maquina: string | null; projeto?: string | null }
 type Coluna = { chave: string; rotulo: string; tipo?: 'numero' | 'moeda' | 'data' | 'pct' | 'texto'; total?: boolean };
 interface Relatorio { codigo: string; nome: string; categoria: string; modulo: string; filtros: (keyof Filtros)[]; colunas: Coluna[]; valores?: boolean;
   sql: string }
 
 export const RELATORIOS: Relatorio[] = [
-  { codigo: 'producao_diaria', nome: 'Produção diária', categoria: 'Produção', modulo: 'producao', filtros: ['inicio', 'fim', 'cliente', 'contrato', 'operador', 'maquina'],
-    colunas: [{ chave: 'data', rotulo: 'Data', tipo: 'data' }, { chave: 'contrato', rotulo: 'Contrato' }, { chave: 'paginas', rotulo: 'Páginas', tipo: 'numero', total: true },
+  { codigo: 'producao_diaria', nome: 'Produção diária', categoria: 'Produção', modulo: 'producao', filtros: ['inicio', 'fim', 'cliente', 'contrato', 'projeto', 'operador', 'maquina'],
+    colunas: [{ chave: 'data', rotulo: 'Data', tipo: 'data' }, { chave: 'projeto', rotulo: 'Projeto' }, { chave: 'contrato', rotulo: 'Contrato' }, { chave: 'paginas', rotulo: 'Páginas', tipo: 'numero', total: true },
       { chave: 'horas', rotulo: 'Horas', tipo: 'numero', total: true }, { chave: 'paginas_hora', rotulo: 'Páginas/hora', tipo: 'numero' }],
-    sql: `select a.data, ct.codigo || ' — ' || ct.numero contrato, sum(a.paginas)::bigint paginas, sum(a.horas) horas,
+    sql: `select a.data, coalesce(pj.nome || ' — ' || pj.cidade || '/' || pj.uf, 'Histórico') projeto, ct.numero contrato, sum(a.paginas)::bigint paginas, sum(a.horas) horas,
                  round(sum(a.paginas) / nullif(sum(a.horas), 0)) paginas_hora
-            from apontamentos a join contratos ct on ct.id = a.contrato_id
+            from apontamentos a join contratos ct on ct.id = a.contrato_id left join projetos pj on pj.id = a.projeto_id
            where not a.arquivado and a.data between $1 and $2 and ($3::uuid is null or ct.cliente_id = $3) and ($4::uuid is null or ct.id = $4)
-             and ($5::uuid is null or a.operador_id = $5) and ($6::uuid is null or a.maquina_id = $6)
-           group by 1, 2 order by 1, 2` },
+             and ($5::uuid is null or a.operador_id = $5) and ($6::uuid is null or a.maquina_id = $6) and ($7::uuid is null or a.projeto_id = $7)
+           group by 1, 2, 3 order by 1, 2` },
   { codigo: 'producao_operador', nome: 'Produtividade por operador', categoria: 'Produção', modulo: 'producao', filtros: ['inicio', 'fim', 'cliente', 'contrato'],
     colunas: [{ chave: 'operador', rotulo: 'Operador' }, { chave: 'dias', rotulo: 'Dias trabalhados', tipo: 'numero' },
       { chave: 'paginas', rotulo: 'Páginas', tipo: 'numero', total: true }, { chave: 'media_dia', rotulo: 'Média/dia', tipo: 'numero' },
@@ -240,30 +236,65 @@ export const RELATORIOS: Relatorio[] = [
             from manutencoes x join maquinas m on m.id = x.maquina_id
            where not x.arquivado and x.abertura::date between $1 and $2 and ($6::uuid is null or m.id = $6)
              and $3::uuid is null and $4::uuid is null and $5::uuid is null order by x.abertura` },
-  { codigo: 'qualidade_lotes', nome: 'Controle de qualidade', categoria: 'Qualidade', modulo: 'lotes', filtros: ['inicio', 'fim', 'cliente', 'contrato'],
-    colunas: [{ chave: 'data', rotulo: 'Data', tipo: 'data' }, { chave: 'lote', rotulo: 'Lote' }, { chave: 'contrato', rotulo: 'Contrato' },
-      { chave: 'aprovadas', rotulo: 'Aprovadas', tipo: 'numero', total: true }, { chave: 'reprovadas', rotulo: 'Reprovadas', tipo: 'numero', total: true },
-      { chave: 'indice', rotulo: '% aprovação', tipo: 'pct' }, { chave: 'responsavel', rotulo: 'Responsável' }],
-    sql: `select q.data, l.codigo lote, ct.numero contrato, q.aprovadas, q.reprovadas,
-                 round(q.aprovadas * 100.0 / nullif(q.aprovadas + q.reprovadas, 0), 1) indice, u.nome responsavel
-            from controle_qualidade q join lotes l on l.id = q.lote_id join contratos ct on ct.id = l.contrato_id
-            left join usuarios_nomes u on u.id = q.usuario_id
-           where not q.arquivado and q.data between $1 and $2 and ($3::uuid is null or ct.cliente_id = $3) and ($4::uuid is null or ct.id = $4)
-             and $5::uuid is null and $6::uuid is null order by q.data, l.codigo` },
+  { codigo: 'producao_projetos', nome: 'Produção por projeto (cidade)', categoria: 'Projetos', modulo: 'projetos', filtros: ['inicio', 'fim', 'cliente', 'contrato', 'projeto'],
+    colunas: [{ chave: 'projeto', rotulo: 'Projeto' }, { chave: 'cidade', rotulo: 'Cidade' }, { chave: 'contrato', rotulo: 'Contrato' },
+      { chave: 'dias', rotulo: 'Dias com produção', tipo: 'numero' }, { chave: 'paginas', rotulo: 'Páginas', tipo: 'numero', total: true },
+      { chave: 'media_dia', rotulo: 'Média/dia', tipo: 'numero' }, { chave: 'meta_dia', rotulo: 'Meta/dia', tipo: 'numero' },
+      { chave: 'atingimento', rotulo: 'Atingimento', tipo: 'pct' }, { chave: 'maquinas', rotulo: 'Máquinas usadas', tipo: 'numero' }],
+    sql: `select pj.nome projeto, pj.cidade || '/' || pj.uf cidade, ct.numero contrato, count(distinct a.data)::int dias, coalesce(sum(a.paginas), 0)::bigint paginas,
+                 round(sum(a.paginas)::numeric / nullif(count(distinct a.data), 0)) media_dia, pj.meta_diaria meta_dia,
+                 round(sum(a.paginas) * 100.0 / nullif(count(distinct a.data) * pj.meta_diaria, 0), 1) atingimento,
+                 count(distinct a.maquina_id)::int maquinas
+            from projetos pj join contratos ct on ct.id = pj.contrato_id
+            left join apontamentos a on a.projeto_id = pj.id and not a.arquivado and a.data between $1 and $2
+           where not pj.arquivado and ($3::uuid is null or ct.cliente_id = $3) and ($4::uuid is null or ct.id = $4) and ($7::uuid is null or pj.id = $7)
+             and $5::uuid is null and $6::uuid is null
+           group by pj.id, pj.nome, pj.cidade, pj.uf, ct.numero, pj.meta_diaria order by paginas desc` },
+  { codigo: 'producao_projeto_maquina', nome: 'Produção do projeto por máquina e dia', categoria: 'Projetos', modulo: 'projetos', filtros: ['inicio', 'fim', 'projeto', 'maquina', 'operador'],
+    colunas: [{ chave: 'data', rotulo: 'Data', tipo: 'data' }, { chave: 'projeto', rotulo: 'Projeto' }, { chave: 'maquina', rotulo: 'Máquina' },
+      { chave: 'operador', rotulo: 'Operador' }, { chave: 'turno', rotulo: 'Turno' }, { chave: 'paginas', rotulo: 'Páginas', tipo: 'numero', total: true },
+      { chave: 'horas', rotulo: 'Horas', tipo: 'numero', total: true }],
+    sql: `select a.data, pj.nome || ' — ' || pj.cidade projeto, m.codigo || ' ' || m.modelo maquina, u.nome operador, a.turno, a.paginas, a.horas
+            from apontamentos a join projetos pj on pj.id = a.projeto_id left join maquinas m on m.id = a.maquina_id left join usuarios_nomes u on u.id = a.operador_id
+           where not a.arquivado and a.data between $1 and $2 and ($7::uuid is null or a.projeto_id = $7) and ($6::uuid is null or a.maquina_id = $6)
+             and ($5::uuid is null or a.operador_id = $5) and $3::uuid is null and $4::uuid is null
+           order by a.data, projeto, maquina` },
+  { codigo: 'custos_projetos', nome: 'Custos dos projetos (local, café, hospedagem…)', categoria: 'Projetos', modulo: 'projetos', valores: true, filtros: ['inicio', 'fim', 'contrato', 'projeto'],
+    colunas: [{ chave: 'projeto', rotulo: 'Projeto' }, { chave: 'tipo', rotulo: 'Tipo' }, { chave: 'descricao', rotulo: 'Descrição' },
+      { chave: 'recorrencia', rotulo: 'Recorrência' }, { chave: 'valor', rotulo: 'Valor', tipo: 'moeda' }, { chave: 'meses', rotulo: 'Meses no período', tipo: 'numero' },
+      { chave: 'total', rotulo: 'Total no período', tipo: 'moeda', total: true }],
+    sql: `select pj.nome || ' — ' || pj.cidade projeto, x.tipo, x.descricao, x.recorrencia, x.valor, m.meses, x.valor * m.meses total
+            from projeto_custos x join projetos pj on pj.id = x.projeto_id join contratos ct on ct.id = pj.contrato_id
+            cross join lateral (select count(*)::int meses from generate_series(date_trunc('month', $1::date), date_trunc('month', $2::date), interval '1 month') g
+                                 where case when x.recorrencia = 'Mensal' then g <= date_trunc('month', coalesce(x.fim, $2::date)) and g >= date_trunc('month', x.inicio)
+                                            else g = date_trunc('month', x.inicio) end) m
+           where not x.arquivado and not pj.arquivado and m.meses > 0 and ($4::uuid is null or ct.id = $4) and ($7::uuid is null or pj.id = $7)
+             and $3::uuid is null and $5::uuid is null and $6::uuid is null
+           order by projeto, x.tipo` },
+  { codigo: 'equipe_projetos', nome: 'Equipe dos projetos e funções', categoria: 'Projetos', modulo: 'projetos', filtros: ['contrato', 'projeto'],
+    colunas: [{ chave: 'projeto', rotulo: 'Projeto' }, { chave: 'nome', rotulo: 'Nome' }, { chave: 'funcao', rotulo: 'Função' },
+      { chave: 'acesso', rotulo: 'Acesso ao sistema' }, { chave: 'telefone', rotulo: 'Telefone' }, { chave: 'inicio', rotulo: 'Entrou em', tipo: 'data' }],
+    sql: `select pj.nome || ' — ' || pj.cidade projeto, e.nome, f.nome funcao, case when e.usuario_id is null then 'Sem login' else 'Com login' end acesso,
+                 e.telefone, e.inicio
+            from projeto_equipe e join projetos pj on pj.id = e.projeto_id join contratos ct on ct.id = pj.contrato_id left join funcoes f on f.id = e.funcao_id
+           where not e.arquivado and not pj.arquivado and (e.fim is null or e.fim >= current_date) and ($4::uuid is null or ct.id = $4) and ($7::uuid is null or pj.id = $7)
+             and $1::date is not null and $2::date is not null and $3::uuid is null and $5::uuid is null and $6::uuid is null
+           order by projeto, f.nome nulls last, e.nome` },
 ];
 
 const filtrosSchema = z.object({
   inicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), fim: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   cliente: z.string().uuid().optional().or(z.literal('')), contrato: z.string().uuid().optional().or(z.literal('')),
   operador: z.string().uuid().optional().or(z.literal('')), maquina: z.string().uuid().optional().or(z.literal('')),
-  formato: z.enum(['json', 'xlsx']).optional(),
+  projeto: z.string().uuid().optional().or(z.literal('')),
+  formato: z.enum(['json', 'xlsx', 'csv', 'pdf', 'docx']).optional(),
 });
 
 function normalizar(q: z.infer<typeof filtrosSchema>): Filtros {
   const hoje = new Date().toISOString().slice(0, 10);
   return {
     inicio: q.inicio ?? hoje.slice(0, 8) + '01', fim: q.fim ?? hoje,
-    cliente: q.cliente || null, contrato: q.contrato || null, operador: q.operador || null, maquina: q.maquina || null,
+    cliente: q.cliente || null, contrato: q.contrato || null, operador: q.operador || null, maquina: q.maquina || null, projeto: q.projeto || null,
   };
 }
 
@@ -272,8 +303,9 @@ export async function executarRelatorio(c: pg.PoolClient, u: Usuario | null, cod
   if (!r) throw new ErroHttp(404, 'Relatório não encontrado');
   if (u) await exigirPermissao(c, r.modulo);
   if (u?.perfil === 'SUPORTE' && r.valores) throw new ErroHttp(403, 'Seu perfil não vê valores financeiros');
-  // o CTE declara os 6 parâmetros: nem todo relatório usa todos
-  const linhas = (await c.query(`with _f as (select $1::date, $2::date, $3::uuid, $4::uuid, $5::uuid, $6::uuid) ${r.sql}`, [f.inicio, f.fim, f.cliente, f.contrato, f.operador, f.maquina])).rows;
+  // o CTE declara os 7 parâmetros: nem todo relatório usa todos
+  const linhas = (await c.query(`with _f as (select $1::date, $2::date, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::uuid) ${r.sql}`,
+    [f.inicio, f.fim, f.cliente, f.contrato, f.operador, f.maquina, f.projeto ?? null])).rows;
   // SUPORTE nunca recebe colunas de dinheiro
   const colunas = r.colunas.filter((col) => !(u?.perfil === 'SUPORTE' && col.tipo === 'moeda'));
   const totais: Record<string, number> = {};
@@ -281,11 +313,17 @@ export async function executarRelatorio(c: pg.PoolClient, u: Usuario | null, cod
   return { relatorio: { codigo: r.codigo, nome: r.nome, categoria: r.categoria }, filtros: f, colunas, linhas, totais };
 }
 
-export async function relatorioExcel(dados: Awaited<ReturnType<typeof executarRelatorio>>) {
+export async function relatorioExcel(dados: Awaited<ReturnType<typeof executarRelatorio>>, m?: Marca) {
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(dados.relatorio.nome.slice(0, 31));
+  const ws = wb.addWorksheet(dados.relatorio.nome.slice(0, 31).replace(/[\\/*?:[\]]/g, ' '));
+  const logo = /^data:image\/(png|jpe?g);base64,(.+)$/.exec(m?.logo ?? '');
+  if (logo) {
+    const img = wb.addImage({ base64: logo[2], extension: logo[1] === 'png' ? 'png' : 'jpeg' });
+    ws.addImage(img, { tl: { col: 0, row: 0 }, ext: { width: 150, height: 50 } });
+    ws.addRow([]); ws.addRow([]); ws.addRow([]);
+  }
   ws.addRow([dados.relatorio.nome]).font = { bold: true, size: 14 };
-  ws.addRow([`Período: ${dt(dados.filtros.inicio)} a ${dt(dados.filtros.fim)}`]);
+  ws.addRow([`${m?.nome ? m.nome + ' · ' : ''}Período: ${dt(dados.filtros.inicio)} a ${dt(dados.filtros.fim)}`]);
   ws.addRow([]);
   const cab = ws.addRow(dados.colunas.map((c) => c.rotulo));
   cab.font = { bold: true };
@@ -309,6 +347,17 @@ export async function relatorioExcel(dados: Awaited<ReturnType<typeof executarRe
     if (c.tipo === 'pct') col.numFmt = '0.0"%"';
   });
   return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+const TIPOS_ARQUIVO = {
+  csv: 'text/csv; charset=utf-8',
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+} as const;
+async function enviarArquivo(reply: FastifyReply, formato: keyof typeof TIPOS_ARQUIVO, dados: Awaited<ReturnType<typeof executarRelatorio>>, m: Marca, nome: string) {
+  const buf = formato === 'csv' ? relatorioCsv(dados) : formato === 'pdf' ? await relatorioPdf(dados, m) : await relatorioDocx(dados, m);
+  return reply.header('content-type', TIPOS_ARQUIVO[formato])
+    .header('content-disposition', `attachment; filename="${nome}-${new Date().toISOString().slice(0, 10)}.${formato}"`).send(buf);
 }
 
 function enviarXlsx(reply: FastifyReply, buf: Buffer, nome: string) {
@@ -335,8 +384,9 @@ export async function rotasRelatorios(app: FastifyInstance) {
       await exigirPermissao(c, 'relatorios');
       const dados = await executarRelatorio(c, u, codigo, normalizar(q));
       await c.query(`insert into relatorios_gerados (relatorio, filtros) values ($1, $2)`, [codigo, dados.filtros]);
-      if (q.formato === 'xlsx') return enviarXlsx(reply, await relatorioExcel(dados), codigo);
-      return dados;
+      if (q.formato === 'xlsx') return enviarXlsx(reply, await relatorioExcel(dados, await marcaEmpresa(c)), codigo);
+      if (q.formato && q.formato !== 'json') return enviarArquivo(reply, q.formato, dados, await marcaEmpresa(c), codigo);
+      return { ...dados, logo: (await marcaEmpresa(c)).logo };
     });
   });
 
@@ -362,7 +412,7 @@ export async function rotasRelatorios(app: FastifyInstance) {
     });
   });
 
-  app.get('/api/modelos/variaveis', async () => Object.fromEntries(Object.keys(DOCUMENTOS).map((k) => [k, ['empresa_nome', 'empresa_cnpj', 'empresa_endereco', 'data_hoje']])));
+  app.get('/api/modelos/variaveis', async () => Object.fromEntries(Object.keys(DOCUMENTOS).map((k) => [k, ['empresa_nome', 'empresa_cnpj', 'empresa_endereco', 'empresa_telefone', 'empresa_email', 'logo_html', 'data_hoje']])));
 
   // nova versão do modelo (ADM): guarda a versão anterior no histórico (log de auditoria)
   app.put('/api/modelos/:id/conteudo', async (req) => {

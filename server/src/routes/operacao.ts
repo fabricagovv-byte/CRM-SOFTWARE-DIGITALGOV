@@ -1,7 +1,7 @@
-// Ações de Clientes, Contratos, Máquinas e Produção (Módulos 2, 5, 6 e 7).
+// Ações de Clientes, Contratos, Projetos, Máquinas e Produção (Módulos 2, 5, 6 e 7).
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { comContexto, emSequencia, ErroHttp, exigirPermissao, pode } from '../db.js';
+import { comContexto, emSequencia, ErroHttp, exigirPermissao, pode, semContexto } from '../db.js';
 import { ehUuid, inserir, lerRegistro, recurso } from '../lib/recurso.js';
 
 const soDigitos = (s: string) => s.replace(/\D/g, '');
@@ -95,8 +95,7 @@ export async function rotasOperacao(app: FastifyInstance) {
       const meses = (await c.query(`
         with m as (select generate_series(date_trunc('month', $2::date), date_trunc('month', least($3::date, current_date)), interval '1 month')::date mes)
         select to_char(m.mes, 'YYYY-MM') mes,
-               coalesce((select sum(q.aprovadas) from controle_qualidade q join lotes l on l.id = q.lote_id
-                          where l.contrato_id = $1 and not q.arquivado and date_trunc('month', q.data) = m.mes), 0)::bigint aprovadas,
+               coalesce((select sum(a.paginas) from apontamentos a where a.contrato_id = $1 and not a.arquivado and not a.historico and date_trunc('month', a.data) = m.mes), 0)::bigint aprovadas,
                coalesce((select sum(a.paginas) from apontamentos a where a.contrato_id = $1 and not a.arquivado and date_trunc('month', a.data) = m.mes), 0)::bigint digitalizadas
           from m order by 1`, [id, s.inicio, s.fim])).rows;
       return { saldo: s, meses };
@@ -143,131 +142,213 @@ export async function rotasOperacao(app: FastifyInstance) {
     });
   });
 
-  // ---------------------------------------------------------------- produção: tela rápida (7.3)
-  app.get('/api/producao/lote', async (req) => {
-    const { codigo = '' } = req.query as { codigo?: string };
+  // ---------------------------------------------------------------- lançar produção: projeto + dia + máquinas, tudo numa tela
+  app.get('/api/producao/lancar', async (req) => {
+    const q = req.query as { projeto_id?: string; data?: string };
+    const data = /^\d{4}-\d{2}-\d{2}$/.test(q.data ?? '') ? q.data! : null;
     return comContexto(req, async (c) => {
       await exigirPermissao(c, 'producao');
-      const termo = codigo.trim();
-      const l = (await c.query(`
-        select l.id, l.codigo, l.etapa_atual, l.status, l.paginas_estimadas, l.paginas_digitalizadas, l.paginas_aprovadas, l.descricao,
-               c.id contrato_id, c.numero contrato_numero, c.status contrato_status, c.permite_excedente,
-               coalesce(cl.nome_fantasia, cl.razao_social) cliente, s.saldo_paginas, s.pct_consumido
-          from lotes l join contratos c on c.id = l.contrato_id join clientes cl on cl.id = c.cliente_id join contratos_saldo s on s.id = c.id
-         where (l.id::text = $1 or upper(l.codigo) = upper($1)) and not l.arquivado`, [termo])).rows[0];
-      if (!l) throw new ErroHttp(404, 'Lote não encontrado');
-      const maquinas = (await c.query(`
-        select id, codigo, tipo, marca || ' ' || modelo as modelo, status from maquinas
-         where not arquivado and status in ('Ativa', 'Em manutenção') and (contrato_id = $1 or contrato_id is null)
-         order by contrato_id is null, codigo`, [l.contrato_id])).rows;
-      const hoje = (await c.query(`select coalesce(sum(paginas), 0)::int n from apontamentos where operador_id = app.usuario_id() and data = current_date and not arquivado`)).rows[0].n;
-      return { lote: l, maquinas, minhas_paginas_hoje: hoje };
+      const projetos = (await c.query(`
+        select p.id, p.codigo, p.nome, p.cidade, p.uf, p.status, p.meta_diaria, ct.numero contrato, coalesce(cl.nome_fantasia, cl.razao_social) cliente,
+               r.paginas_hoje
+          from projetos p join contratos ct on ct.id = p.contrato_id join clientes cl on cl.id = ct.cliente_id join projetos_resumo r on r.id = p.id
+         where not p.arquivado and p.status in ('Planejado', 'Em andamento') and ct.status in ('Ativo', 'Em renovação')
+         order by p.cidade, p.nome`)).rows;
+      const projeto = q.projeto_id && ehUuid(q.projeto_id) ? q.projeto_id : projetos.length === 1 ? projetos[0].id : null;
+      if (!projeto) return { projetos, projeto: null };
+      const dia = data ?? (await c.query(`select current_date::text d`)).rows[0].d;
+      const [info, maquinas, pessoas, lancados] = await emSequencia([
+        () => c.query(`select p.id, p.nome, p.cidade, p.uf, p.meta_diaria, p.status, s.saldo_paginas, s.pct_consumido, s.numero contrato, s.permite_excedente
+                         from projetos p join contratos_saldo s on s.id = p.contrato_id where p.id = $1`, [projeto]),
+        () => c.query(`select m.id, m.codigo, m.tipo, m.marca || ' ' || m.modelo modelo, m.status, m.capacidade_hora, m.projeto_id = $1 do_projeto
+                         from maquinas m where not m.arquivado and m.status in ('Ativa', 'Em manutenção')
+                          and (m.projeto_id = $1 or (m.projeto_id is null and (m.contrato_id is null or m.contrato_id = (select contrato_id from projetos where id = $1)))
+                               or exists (select 1 from apontamentos a where a.maquina_id = m.id and a.projeto_id = $1 and a.data = $2::date and not a.arquivado))
+                        order by m.projeto_id = $1 desc nulls last, m.codigo`, [projeto, dia]),
+        () => c.query(`select distinct u.id, u.nome, u.funcao from usuarios_nomes u
+                         where u.ativo and (u.id = app.usuario_id() or exists (select 1 from projeto_equipe e where e.projeto_id = $1 and e.usuario_id = u.id and not e.arquivado))
+                        order by u.nome`, [projeto]),
+        () => c.query(`select a.id, a.maquina_id, a.operador_id, a.turno, a.paginas, a.imagens, a.horas, a.observacao, (select nome from usuarios_nomes n where n.id = a.operador_id) operador
+                         from apontamentos a where a.projeto_id = $1 and a.data = $2::date and not a.arquivado order by a.criado_em`, [projeto, dia]),
+      ]);
+      return { projetos, projeto: info.rows[0], data: dia, maquinas: maquinas.rows, pessoas: pessoas.rows, lancados: lancados.rows };
     });
   });
 
+  app.post('/api/producao/lancar', async (req) => {
+    const b = z.object({
+      projeto_id: z.string().uuid('Escolha o projeto (cidade)'),
+      data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe o dia'),
+      turno: z.enum(['Manhã', 'Tarde', 'Noite']).optional(),
+      linhas: z.array(z.object({
+        maquina_id: z.string().uuid('Escolha a máquina'),
+        operador_id: z.string().uuid().optional().nullable(),
+        paginas: z.coerce.number().int().positive('Informe as páginas'),
+        imagens: z.coerce.number().int().nonnegative().optional().nullable(),
+        horas: z.coerce.number().nonnegative().max(24).optional().nullable(),
+        observacao: z.string().trim().max(500).optional().nullable(),
+      })).min(1, 'Informe as páginas de pelo menos uma máquina').max(60),
+    }).parse(req.body);
+    return comContexto(req, async (c) => {
+      const turno = b.turno ?? (() => {
+        const hora = Number(new Intl.DateTimeFormat('pt-BR', { hour: 'numeric', timeZone: 'America/Sao_Paulo' }).format(new Date()));
+        return hora < 12 ? 'Manhã' : hora < 18 ? 'Tarde' : 'Noite';
+      })();
+      const ids: string[] = [];
+      for (const l of b.linhas) {
+        ids.push(await inserir(c, 'apontamentos', {
+          projeto_id: b.projeto_id, data: b.data, turno, maquina_id: l.maquina_id, paginas: l.paginas,
+          imagens: l.imagens ?? null, horas: l.horas ?? null, observacao: l.observacao || null,
+          ...(l.operador_id ? { operador_id: l.operador_id } : {}),
+        }));
+      }
+      const s = (await c.query(`select s.saldo_paginas, s.numero, r.paginas_hoje from projetos p join contratos_saldo s on s.id = p.contrato_id
+                                  join projetos_resumo r on r.id = p.id where p.id = $1`, [b.projeto_id])).rows[0];
+      return { ids, total: b.linhas.reduce((t, l) => t + l.paginas, 0), saldo_paginas: s.saldo_paginas, contrato: s.numero, paginas_hoje: s.paginas_hoje };
+    });
+  });
+
+  // lançamento único (compatível com a tela antiga e a importação)
   app.post('/api/producao/apontar', async (req) => {
     const b = z.object({
-      lote_id: z.string().uuid('Escolha o lote'), maquina_id: z.string().uuid('Escolha a máquina'),
+      projeto_id: z.string().uuid('Escolha o projeto (cidade)'), maquina_id: z.string().uuid('Escolha a máquina'),
       paginas: z.coerce.number().int().positive('Informe as páginas'), imagens: z.coerce.number().int().nonnegative().optional().nullable(),
       horas: z.coerce.number().nonnegative().optional().nullable(),
     }).parse(req.body);
     return comContexto(req, async (c) => {
       const hora = Number(new Intl.DateTimeFormat('pt-BR', { hour: 'numeric', timeZone: 'America/Sao_Paulo' }).format(new Date()));
       const turno = hora < 12 ? 'Manhã' : hora < 18 ? 'Tarde' : 'Noite';
-      const id = await inserir(c, 'apontamentos', { lote_id: b.lote_id, maquina_id: b.maquina_id, paginas: b.paginas, imagens: b.imagens ?? null, horas: b.horas ?? null, turno });
+      const id = await inserir(c, 'apontamentos', { projeto_id: b.projeto_id, maquina_id: b.maquina_id, paginas: b.paginas, imagens: b.imagens ?? null, horas: b.horas ?? null, turno });
       const s = (await c.query(`select s.saldo_paginas, s.numero from apontamentos a join contratos_saldo s on s.id = a.contrato_id where a.id = $1`, [id])).rows[0];
       return { id, saldo_paginas: s.saldo_paginas, contrato: s.numero };
     });
   });
 
-  // ---------------------------------------------------------------- lotes: kanban e mudança de etapa
-  app.get('/api/lotes/kanban', async (req) => {
+  // ---------------------------------------------------------------- projetos: quadro, status, produção e painel público
+  app.get('/api/projetos/quadro', async (req) => {
     const { contrato_id, q } = req.query as { contrato_id?: string; q?: string };
     return comContexto(req, async (c) => {
-      await exigirPermissao(c, 'lotes');
+      await exigirPermissao(c, 'projetos');
       const params: unknown[] = [];
       let filtro = '';
-      if (contrato_id && ehUuid(contrato_id)) { params.push(contrato_id); filtro += ` and l.contrato_id = $${params.length}`; }
-      if (q?.trim()) { params.push(`%${q.trim()}%`); filtro += ` and (app.norm(l.codigo) like app.norm($${params.length}) or app.norm(c.numero) like app.norm($${params.length}))`; }
-      const r = await c.query(`
-        select l.id, l.codigo, l.etapa_atual, l.paginas_estimadas, l.paginas_digitalizadas, l.paginas_aprovadas, l.descricao,
-               (current_date - l.etapa_desde::date) dias_etapa, c.numero contrato, coalesce(cl.nome_fantasia, cl.razao_social) cliente,
-               (select nome from usuarios_nomes n where n.id = l.responsavel_id) responsavel,
-               (current_date - l.etapa_desde::date) > app.config_num('avisos.lote_parado_dias', 5) atrasado
-          from lotes l join contratos c on c.id = l.contrato_id join clientes cl on cl.id = c.cliente_id
-         where not l.arquivado and l.status <> 'Cancelado'
-           and (l.etapa_atual <> 'Devolvido' or l.etapa_desde > now() - interval '15 days') ${filtro}
-         order by l.etapa_desde`, params);
-      return r.rows;
+      if (contrato_id && ehUuid(contrato_id)) { params.push(contrato_id); filtro += ` and p.contrato_id = $${params.length}`; }
+      if (q?.trim()) { params.push(`%${q.trim()}%`); filtro += ` and (app.norm(p.nome) like app.norm($${params.length}) or app.norm(p.cidade) like app.norm($${params.length}) or app.norm(ct.numero) like app.norm($${params.length}))`; }
+      return (await c.query(`
+        select p.id, p.codigo, p.nome, p.cidade, p.uf, p.status, p.meta_diaria, ct.numero contrato, coalesce(cl.nome_fantasia, cl.razao_social) cliente,
+               r.paginas_hoje, r.media_diaria, r.paginas_produzidas, r.pessoas, r.maquinas, p.painel_ativo,
+               (select nome from usuarios_nomes n where n.id = p.responsavel_id) responsavel
+          from projetos p join projetos_resumo r on r.id = p.id join contratos ct on ct.id = p.contrato_id join clientes cl on cl.id = ct.cliente_id
+         where not p.arquivado and (p.status <> 'Concluído' or p.atualizado_em > now() - interval '60 days') ${filtro}
+         order by p.cidade, p.nome`, params)).rows;
     });
   });
 
-  app.post('/api/lotes/:id/etapa', async (req) => {
+  app.post('/api/projetos/:id/status', async (req) => {
     const { id } = req.params as { id: string };
-    const { etapa } = z.object({ etapa: z.enum(['Recebido', 'Preparação', 'Digitalização', 'Indexação', 'Qualidade', 'Entrega', 'Devolvido']) }).parse(req.body);
+    const { status } = z.object({ status: z.enum(['Planejado', 'Em andamento', 'Pausado', 'Concluído']) }).parse(req.body);
     return comContexto(req, async (c) => {
-      const r = await c.query(`update lotes set etapa_atual = $2 where id = $1 returning id`, [id, etapa]);
-      if (!r.rowCount) throw new ErroHttp(403, 'Lote não encontrado ou sem permissão');
+      await exigirPermissao(c, 'projetos', 'editar');
+      const r = await c.query(`update projetos set status = $2, fim = case when $2 = 'Concluído' then coalesce(fim, current_date) else fim end where id = $1 returning id`, [id, status]);
+      if (!r.rowCount) throw new ErroHttp(404, 'Projeto não encontrado');
       return { ok: true };
     });
   });
 
-  app.get('/api/lotes/:id/etapas', async (req) => {
+  app.get('/api/projetos/:id/producao', async (req) => {
     const { id } = req.params as { id: string };
-    return comContexto(req, async (c) => (await c.query(`
-      select e.etapa, e.inicio, e.fim, (select nome from usuarios_nomes n where n.id = e.responsavel_id) responsavel
-        from etapas_lote e where e.lote_id = $1 order by e.inicio`, [id])).rows);
+    const q = req.query as { de?: string; ate?: string };
+    const de = /^\d{4}-\d{2}-\d{2}$/.test(q.de ?? '') ? q.de : null;
+    const ate = /^\d{4}-\d{2}-\d{2}$/.test(q.ate ?? '') ? q.ate : null;
+    return comContexto(req, async (c) => {
+      await exigirPermissao(c, 'projetos');
+      const p = [id, de, ate];
+      const base = `a.projeto_id = $1 and not a.arquivado and a.data between coalesce($2::date, current_date - 29) and coalesce($3::date, current_date)`;
+      const [dias, maquinas, pessoas, meta] = await emSequencia([
+        () => c.query(`select d::date dia, coalesce((select sum(paginas) from apontamentos a where a.data = d::date and ${base}), 0)::bigint paginas
+                         from generate_series(coalesce($2::date, current_date - 29), coalesce($3::date, current_date), interval '1 day') d order by 1`, p),
+        () => c.query(`select m.codigo, m.marca || ' ' || m.modelo modelo, sum(a.paginas)::bigint paginas, round(sum(a.paginas) / nullif(sum(a.horas), 0)) pph
+                         from apontamentos a join maquinas m on m.id = a.maquina_id where ${base} group by 1, 2 order by 3 desc`, p),
+        () => c.query(`select u.nome, u.funcao, sum(a.paginas)::bigint paginas, count(distinct a.data)::int dias
+                         from apontamentos a join usuarios_nomes u on u.id = a.operador_id where ${base} group by 1, 2 order by 3 desc`, p),
+        () => c.query(`select meta_diaria from projetos where id = $1`, [id]),
+      ]);
+      return { por_dia: dias.rows.map((d) => ({ ...d, meta: meta.rows[0]?.meta_diaria ?? null })), maquinas: maquinas.rows, pessoas: pessoas.rows };
+    });
   });
 
-  // etiquetas QR dos lotes (impressão)
-  app.get('/api/lotes/etiquetas', async (req) => {
-    const { recebimento_id, ids } = req.query as { recebimento_id?: string; ids?: string };
+  // configura o painel público (link secreto, só leitura)
+  app.post('/api/projetos/:id/painel', async (req) => {
+    const { id } = req.params as { id: string };
+    const b = z.object({
+      ativo: z.boolean(),
+      titulo: z.string().trim().max(120).optional().default(''),
+      subtitulo: z.string().trim().max(160).optional().default(''),
+      blocos: z.record(z.string(), z.boolean()).optional().default({}),
+      pessoas: z.array(z.string().uuid()).max(200).optional().default([]),
+      logo: z.string().max(1_500_000, 'Logo muito grande (máximo 1 MB)').nullable().optional(),
+    }).parse(req.body);
+    if (b.logo && !/^data:image\/(png|jpe?g|svg\+xml|webp|gif);base64,/.test(b.logo)) throw new ErroHttp(400, 'Logo: envie uma imagem PNG, JPG, SVG ou WebP');
     return comContexto(req, async (c) => {
-      await exigirPermissao(c, 'lotes');
-      const lista = (ids ?? '').split(',').filter(ehUuid);
-      const r = await c.query(`
-        select l.id, l.codigo, l.descricao, c.numero contrato, coalesce(cl.nome_fantasia, cl.razao_social) cliente, r.protocolo
-          from lotes l join contratos c on c.id = l.contrato_id join clientes cl on cl.id = c.cliente_id left join recebimentos r on r.id = l.recebimento_id
-         where ($1::uuid is not null and l.recebimento_id = $1) or l.id = any ($2::uuid[]) order by l.codigo`,
-        [recebimento_id && ehUuid(recebimento_id) ? recebimento_id : null, lista]);
-      return r.rows;
+      await exigirPermissao(c, 'projetos', 'editar');
+      const cfg = { titulo: b.titulo, subtitulo: b.subtitulo, blocos: b.blocos, pessoas: b.pessoas };
+      const r = await c.query(`update projetos set painel_ativo = $2, painel_config = $3::jsonb, logo = case when $5 then $4 else logo end
+                                where id = $1 returning painel_token, painel_ativo`, [id, b.ativo, JSON.stringify(cfg), b.logo ?? null, b.logo !== undefined]);
+      if (!r.rowCount) throw new ErroHttp(404, 'Projeto não encontrado');
+      return r.rows[0];
     });
+  });
+
+  app.post('/api/projetos/:id/painel/novo-link', async (req) => {
+    const { id } = req.params as { id: string };
+    return comContexto(req, async (c) => {
+      await exigirPermissao(c, 'projetos', 'editar');
+      const r = await c.query(`update projetos set painel_token = app.novo_token() where id = $1 returning painel_token, painel_ativo`, [id]);
+      if (!r.rowCount) throw new ErroHttp(404, 'Projeto não encontrado');
+      return r.rows[0];
+    });
+  });
+
+  // painel público: sem login, só com o link secreto; nada além do que foi escolhido
+  app.get('/api/publico/painel/:token', async (req, reply) => {
+    const { token } = req.params as { token: string };
+    if (!/^[0-9a-f]{32,128}$/.test(token)) throw new ErroHttp(404, 'Painel não encontrado');
+    const d = await semContexto(async (c) => (await c.query(`select app.painel_publico($1) d`, [token])).rows[0].d);
+    if (!d) throw new ErroHttp(404, 'Painel não encontrado ou desativado');
+    reply.header('cache-control', 'no-store');
+    return d;
   });
 
   // ---------------------------------------------------------------- painel de produtividade (7.5)
   app.get('/api/producao/painel', async (req) => {
-    const q = req.query as { de?: string; ate?: string; contrato_id?: string };
+    const q = req.query as { de?: string; ate?: string; contrato_id?: string; projeto_id?: string };
     const de = /^\d{4}-\d{2}-\d{2}$/.test(q.de ?? '') ? q.de : null;
     const ate = /^\d{4}-\d{2}-\d{2}$/.test(q.ate ?? '') ? q.ate : null;
     const contrato = q.contrato_id && ehUuid(q.contrato_id) ? q.contrato_id : null;
+    const projeto = q.projeto_id && ehUuid(q.projeto_id) ? q.projeto_id : null;
     return comContexto(req, async (c) => {
       await exigirPermissao(c, 'producao');
-      const p = [de ?? null, ate ?? null, contrato];
-      const base = `a.data between coalesce($1::date, current_date - 29) and coalesce($2::date, current_date) and not a.arquivado and ($3::uuid is null or a.contrato_id = $3)`;
-      const [tot, porDia, operadores, maquinas, qualidade] = await emSequencia([
+      const p = [de ?? null, ate ?? null, contrato, projeto];
+      const base = `a.data between coalesce($1::date, current_date - 29) and coalesce($2::date, current_date) and not a.arquivado
+                    and ($3::uuid is null or a.contrato_id = $3) and ($4::uuid is null or a.projeto_id = $4)`;
+      const [tot, porDia, operadores, maquinas, projetos] = await emSequencia([
         () => c.query(`select coalesce(sum(paginas), 0)::bigint paginas, coalesce(sum(horas), 0) horas, count(distinct operador_id)::int operadores,
                               round(sum(paginas) / nullif(sum(horas), 0)) pph from apontamentos a where ${base}`, p),
         () => c.query(`select d::date dia, coalesce((select sum(paginas) from apontamentos a where a.data = d::date and ${base}), 0)::bigint paginas
                          from generate_series(coalesce($1::date, current_date - 29), coalesce($2::date, current_date), interval '1 day') d order by 1`, p),
-        () => c.query(`select u.id, u.nome, sum(a.paginas)::bigint paginas, round(sum(a.paginas) / nullif(sum(a.horas), 0)) pph,
+        () => c.query(`select u.id, u.nome, u.funcao, sum(a.paginas)::bigint paginas, round(sum(a.paginas) / nullif(sum(a.horas), 0)) pph,
                               count(distinct a.data)::int dias, u.meta_diaria_paginas meta,
                               round(sum(a.paginas)::numeric / nullif(count(distinct a.data), 0)) media_dia
                          from apontamentos a join usuarios_nomes u on u.id = a.operador_id where ${base}
-                        group by u.id, u.nome, u.meta_diaria_paginas order by 3 desc`, p),
+                        group by u.id, u.nome, u.funcao, u.meta_diaria_paginas order by 4 desc`, p),
         () => c.query(`select m.id, m.codigo, m.capacidade_hora, sum(a.paginas)::bigint paginas, round(sum(a.paginas) / nullif(sum(a.horas), 0)) pph
                          from apontamentos a join maquinas m on m.id = a.maquina_id where ${base}
                         group by m.id, m.codigo, m.capacidade_hora order by 4 desc`, p),
-        () => c.query(`select coalesce(sum(q.aprovadas), 0)::bigint aprovadas, coalesce(sum(q.reprovadas), 0)::bigint reprovadas
-                         from controle_qualidade q join lotes l on l.id = q.lote_id
-                        where q.data between coalesce($1::date, current_date - 29) and coalesce($2::date, current_date) and not q.arquivado
-                          and ($3::uuid is null or l.contrato_id = $3)`, p),
+        () => c.query(`select pj.id, pj.nome, pj.cidade, pj.uf, pj.meta_diaria, sum(a.paginas)::bigint paginas,
+                              round(sum(a.paginas)::numeric / nullif(count(distinct a.data), 0)) media_dia
+                         from apontamentos a join projetos pj on pj.id = a.projeto_id where ${base}
+                        group by pj.id, pj.nome, pj.cidade, pj.uf, pj.meta_diaria order by 6 desc`, p),
       ]);
-      const ql = qualidade.rows[0];
-      const total = Number(ql.aprovadas) + Number(ql.reprovadas);
-      return {
-        totais: tot.rows[0], por_dia: porDia.rows, operadores: operadores.rows, maquinas: maquinas.rows,
-        qualidade: { ...ql, indice: total ? Math.round((Number(ql.aprovadas) * 1000) / total) / 10 : null, retrabalho_pct: total ? Math.round((Number(ql.reprovadas) * 1000) / total) / 10 : null },
-      };
+      return { totais: tot.rows[0], por_dia: porDia.rows, operadores: operadores.rows, maquinas: maquinas.rows, projetos: projetos.rows };
     });
   });
 

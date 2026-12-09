@@ -241,6 +241,12 @@ function validarConfig(tipo: string, valor: unknown): unknown {
       if (s && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s)) erro('E-mail inválido');
       return s;
     }
+    case 'imagem': {
+      const s = String(valor ?? '').trim();
+      if (s && !/^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(s)) erro('Envie uma imagem PNG, JPG, SVG ou WebP');
+      if (s.length > 3_000_000) erro('Imagem muito grande (máximo 2 MB)');
+      return s;
+    }
     case 'url': {
       const s = String(valor ?? '').trim();
       if (s && !/^https?:\/\/\S+$/.test(s)) erro('Endereço deve começar com http:// ou https://');

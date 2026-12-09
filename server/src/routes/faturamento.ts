@@ -27,17 +27,12 @@ export async function rotasFaturamento(app: FastifyInstance) {
       const m = (await c.query(`select * from medicoes where id = $1`, [id])).rows[0];
       if (!m) throw new ErroHttp(404, 'Medição não encontrada');
       const alertas: { nivel: 'erro' | 'alerta' | 'info'; texto: string }[] = [];
-      const [emp, saldo, sobre, semCq, disponiveis] = await emSequencia([
+      const [emp, saldo, sobre, disponiveis] = await emSequencia([
         () => c.query(`select numero, valor - valor_utilizado saldo from empenhos where id = $1`, [m.empenho_id]),
         () => c.query(`select saldo_paginas, paginas_totais, paginas_anteriores_crm, paginas_medidas from contratos_saldo where id = $1`, [m.contrato_id]),
         () => c.query(`select codigo from medicoes where contrato_id = $1 and id <> $2 and status <> 'Cancelada' and periodo_inicio <= $4 and periodo_fim >= $3`,
           [m.contrato_id, id, m.periodo_inicio, m.periodo_fim]),
-        () => c.query(`select l.codigo, l.paginas_digitalizadas - l.paginas_aprovadas - l.paginas_reprovadas pendentes
-                         from lotes l where l.contrato_id = $1 and not l.arquivado
-                          and l.paginas_digitalizadas > l.paginas_aprovadas + l.paginas_reprovadas
-                          and exists (select 1 from apontamentos a where a.lote_id = l.id and a.data between $2 and $3)`, [m.contrato_id, m.periodo_inicio, m.periodo_fim]),
-        () => c.query(`select coalesce(sum(disponivel), 0)::bigint n from lotes_a_medir lm where lm.contrato_id = $1 and lm.disponivel > 0
-                          and not exists (select 1 from itens_medicao i where i.medicao_id = $2 and i.lote_id = lm.id)`, [m.contrato_id, id]),
+        () => c.query(`select coalesce(sum(paginas_a_medir), 0)::bigint n from projetos_resumo pr where pr.contrato_id = $1 and pr.paginas_a_medir > 0`, [m.contrato_id]),
       ]);
       const e = emp.rows[0];
       if (!m.empenho_id) alertas.push({ nivel: 'alerta', texto: 'Nenhum empenho vinculado a esta medição.' });
@@ -45,28 +40,28 @@ export async function rotasFaturamento(app: FastifyInstance) {
       const s = saldo.rows[0];
       if (s && s.saldo_paginas < 0) alertas.push({ nivel: 'alerta', texto: `O contrato está com ${-s.saldo_paginas} páginas acima do contratado (excedente).` });
       for (const o of sobre.rows) alertas.push({ nivel: 'alerta', texto: `Período sobreposto à medição ${o.codigo}.` });
-      for (const l of semCq.rows) alertas.push({ nivel: 'info', texto: `Lote ${l.codigo}: ${l.pendentes} páginas digitalizadas ainda sem controle de qualidade (não entram na medição).` });
-      if (Number(disponiveis.rows[0].n) > 0 && m.status === 'Rascunho') alertas.push({ nivel: 'info', texto: `Há ${disponiveis.rows[0].n} páginas aprovadas de outros lotes ainda não medidas.` });
+      if (Number(disponiveis.rows[0].n) > 0 && m.status === 'Rascunho') alertas.push({ nivel: 'info', texto: `Há ${disponiveis.rows[0].n} páginas produzidas nos projetos ainda não medidas.` });
       return alertas;
     });
   });
 
-  // lotes com páginas disponíveis para incluir numa medição em rascunho
-  app.get('/api/medicoes/:id/lotes-disponiveis', async (req) => {
+  // projetos com produção ainda não medida, para incluir numa medição em rascunho
+  app.get('/api/medicoes/:id/projetos-disponiveis', async (req) => {
     const { id } = req.params as { id: string };
     return comContexto(req, async (c) => (await c.query(`
-      select lm.id, lm.codigo, lm.disponivel, lm.ultima_qualidade from lotes_a_medir lm join medicoes m on m.contrato_id = lm.contrato_id
-       where m.id = $1 and lm.disponivel > 0 order by lm.codigo`, [id])).rows);
+      select pr.id, pr.codigo, pr.nome, pr.cidade, pr.uf, pr.paginas_a_medir disponivel, pr.ultima_producao
+        from projetos_resumo pr join medicoes m on m.contrato_id = pr.contrato_id
+       where m.id = $1 and pr.paginas_a_medir > 0 order by pr.cidade, pr.nome`, [id])).rows);
   });
 
-  app.post('/api/medicoes/:id/incluir-lote', async (req) => {
+  app.post('/api/medicoes/:id/incluir-projeto', async (req) => {
     const { id } = req.params as { id: string };
-    const b = z.object({ lote_id: z.string().uuid(), quantidade: z.coerce.number().positive() }).parse(req.body);
+    const b = z.object({ projeto_id: z.string().uuid(), quantidade: z.coerce.number().positive() }).parse(req.body);
     return comContexto(req, async (c) => {
-      const info = (await c.query(`select l.codigo, round(c.valor_pagina * (1 + c.indice_acumulado_pct / 100), 4) vp
-                                     from medicoes m join contratos c on c.id = m.contrato_id join lotes l on l.id = $2 where m.id = $1`, [id, b.lote_id])).rows[0];
-      if (!info) throw new ErroHttp(404, 'Lote ou medição não encontrado');
-      await inserir(c, 'itens_medicao', { medicao_id: id, tipo: 'paginas', lote_id: b.lote_id, descricao: `Digitalização — lote ${info.codigo}`, quantidade: b.quantidade, valor_unitario: info.vp });
+      const info = (await c.query(`select p.nome, p.cidade, p.uf, round(c.valor_pagina * (1 + c.indice_acumulado_pct / 100), 4) vp
+                                     from medicoes m join contratos c on c.id = m.contrato_id join projetos p on p.id = $2 where m.id = $1`, [id, b.projeto_id])).rows[0];
+      if (!info) throw new ErroHttp(404, 'Projeto ou medição não encontrado');
+      await inserir(c, 'itens_medicao', { medicao_id: id, tipo: 'paginas', projeto_id: b.projeto_id, descricao: `Digitalização — ${info.nome} (${info.cidade}/${info.uf})`, quantidade: b.quantidade, valor_unitario: info.vp });
       return { ok: true };
     });
   });
@@ -301,15 +296,118 @@ export async function rotasFaturamento(app: FastifyInstance) {
   });
 
   // ---------------------------------------------------------------- fluxo, DRE, margem, indicadores
+  // fluxo de caixa: realizado (movimentos do banco) + previsto (a receber, a pagar, medições a faturar e custos dos projetos)
   app.get('/api/financeiro/fluxo', async (req) => {
-    const dias = Math.min(Math.max(Number((req.query as { dias?: string }).dias) || 90, 7), 365);
+    const q = z.object({
+      inicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), fim: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      agrupar: z.enum(['dia', 'semana', 'mes']).optional().default('semana'),
+      projetos: z.enum(['0', '1']).optional().default('1'), medicoes: z.enum(['0', '1']).optional().default('1'),
+      conta_id: z.string().uuid().optional().or(z.literal('')),
+    }).parse(req.query);
     return comContexto(req, async (c) => {
       await exigirPermissao(c, 'caixa');
-      const [fluxo, contas] = await emSequencia([
-        () => c.query(`select * from app.fluxo_caixa($1)`, [dias]),
-        () => c.query(`select * from contas_bancarias_saldo order by banco`),
+      const hoje = (await c.query(`select current_date::text d`)).rows[0].d as string;
+      const somar = (d: string, n: number) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+      const inicio = q.inicio ?? somar(hoje, -30);
+      const fim = q.fim && q.fim >= inicio ? q.fim : somar(inicio > hoje ? inicio : hoje, 90);
+      if ((Date.parse(fim) - Date.parse(inicio)) / 86_400_000 > 800) throw new ErroHttp(400, 'Escolha um período de até 2 anos');
+      const conta = q.conta_id || null;
+      const [contas, itens] = await emSequencia([
+        () => c.query(`select id, banco, agencia, conta, descricao, saldo from contas_bancarias_saldo order by banco`),
+        () => c.query(`
+          -- realizado: o que passou pelo banco
+          select m.data::text data, case when m.valor >= 0 then 'entrada' else 'saida' end sentido, abs(m.valor) valor, 'Realizado' situacao,
+                 case when m.conta_receber_id is not null then 'Recebimento' when m.conta_pagar_id is not null then coalesce(cf.nome, 'Pagamento') else m.tipo end categoria,
+                 coalesce(m.descricao, cr.descricao, cp.descricao, m.tipo) descricao, null::text projeto
+            from movimentos_bancarios m left join contas_receber cr on cr.id = m.conta_receber_id
+            left join contas_pagar cp on cp.id = m.conta_pagar_id left join categorias_financeiras cf on cf.id = cp.categoria_id
+           where not m.arquivado and m.tipo <> 'Transferência' and m.data between least($1::date, current_date) and least($2::date, current_date)
+             and ($5::uuid is null or m.conta_bancaria_id = $5)
+          union all
+          -- previsto: contas a receber em aberto (vencidas entram hoje)
+          select greatest(r.vencimento, current_date)::text, 'entrada', r.valor_liquido - r.recebido, case when r.vencimento < current_date then 'Atrasado' else 'Previsto' end,
+                 'Contas a receber', r.descricao || coalesce(' — ' || coalesce(cl.nome_fantasia, cl.razao_social), ''), null
+            from contas_receber r left join clientes cl on cl.id = r.cliente_id
+           where not r.arquivado and r.status in ('Aberta', 'Paga parcial') and greatest(r.vencimento, current_date) <= $2::date
+          union all
+          -- previsto: contas a pagar em aberto
+          select greatest(coalesce(p.agendada_para, p.vencimento), current_date)::text, 'saida', p.valor - p.pago,
+                 case when coalesce(p.agendada_para, p.vencimento) < current_date then 'Atrasado' else 'Previsto' end,
+                 coalesce(cf.nome, 'Contas a pagar'), p.descricao, null
+            from contas_pagar p left join categorias_financeiras cf on cf.id = p.categoria_id
+           where not p.arquivado and p.status = 'Aberta' and greatest(coalesce(p.agendada_para, p.vencimento), current_date) <= $2::date
+          union all
+          -- previsto: medições aprovadas que ainda não viraram nota (recebe no prazo do contrato)
+          select greatest(m.periodo_fim + coalesce(ct.prazo_pagamento_dias, 30), current_date)::text, 'entrada', m.valor_liquido, 'Previsto', 'Medições a faturar',
+                 'Medição ' || m.codigo || ' — contrato ' || ct.numero, null
+            from medicoes m join contratos ct on ct.id = m.contrato_id
+           where $4 and not m.arquivado and m.status in ('Aprovada', 'Enviada ao fiscal', 'Aceita pelo fiscal', 'Liberada para nota')
+             and not exists (select 1 from notas_fiscais n where n.medicao_id = m.id and n.status <> 'Cancelada')
+             and greatest(m.periodo_fim + coalesce(ct.prazo_pagamento_dias, 30), current_date) <= $2::date
+          union all
+          -- previsto: custos dos projetos (aluguel do local, café da manhã, hospedagem…)
+          select d::text, 'saida', x.valor, 'Previsto', 'Projetos: ' || x.tipo, coalesce(x.descricao, x.tipo), pj.nome || ' — ' || pj.cidade
+            from projeto_custos x join projetos pj on pj.id = x.projeto_id
+            cross join lateral (
+              select case when x.recorrencia = 'Único' then x.inicio
+                          else (g + make_interval(days => least(coalesce(x.dia_vencimento, 5), extract(day from (g + interval '1 month - 1 day'))::int) - 1))::date end d
+                from generate_series(date_trunc('month', greatest(x.inicio, current_date)), date_trunc('month', $2::date), interval '1 month') g
+               where x.recorrencia = 'Mensal' or g = date_trunc('month', greatest(x.inicio, current_date))) dd
+           where $3 and not x.arquivado and not pj.arquivado and pj.status <> 'Concluído'
+             and dd.d >= current_date and dd.d >= x.inicio and dd.d <= $2::date and (x.fim is null or dd.d <= x.fim)
+          order by 1`, [inicio, fim, q.projetos === '1', q.medicoes === '1', conta]),
       ]);
-      return { dias: fluxo.rows, contas: contas.rows };
+      const saldoAtual = contas.rows.filter((x) => !conta || x.id === conta).reduce((t, x) => t + Number(x.saldo), 0);
+      // saldo no começo do período: volta os movimentos realizados de lá até hoje (ou avança os previstos até lá)
+      const linhas = itens.rows.map((i) => ({ ...i, valor: Number(i.valor) }));
+      const sinal = (i: { sentido: string; valor: number }) => (i.sentido === 'entrada' ? i.valor : -i.valor);
+      let saldoInicial = saldoAtual;
+      if (inicio <= hoje) saldoInicial -= linhas.filter((i) => i.situacao === 'Realizado' && i.data >= inicio).reduce((t, i) => t + sinal(i), 0);
+      else saldoInicial += linhas.filter((i) => i.situacao !== 'Realizado' && i.data < inicio).reduce((t, i) => t + sinal(i), 0);
+      const doPeriodo = linhas.filter((i) => i.data >= inicio && i.data <= fim);
+      const chave = (d: string) => {
+        if (q.agrupar === 'dia') return d;
+        if (q.agrupar === 'mes') return d.slice(0, 8) + '01';
+        const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10);
+      };
+      const grupos = new Map<string, { periodo: string; entradas_realizadas: number; saidas_realizadas: number; entradas_previstas: number; saidas_previstas: number }>();
+      for (let d = chave(inicio); d <= fim; d = q.agrupar === 'dia' ? somar(d, 1) : q.agrupar === 'semana' ? somar(d, 7) : (() => { const x = new Date(d + 'T12:00:00Z'); x.setUTCMonth(x.getUTCMonth() + 1); return x.toISOString().slice(0, 10); })()) {
+        grupos.set(d, { periodo: d, entradas_realizadas: 0, saidas_realizadas: 0, entradas_previstas: 0, saidas_previstas: 0 });
+      }
+      for (const i of doPeriodo) {
+        const g = grupos.get(chave(i.data));
+        if (!g) continue;
+        const real = i.situacao === 'Realizado';
+        if (i.sentido === 'entrada') { if (real) g.entradas_realizadas += i.valor; else g.entradas_previstas += i.valor; }
+        else if (real) g.saidas_realizadas += i.valor; else g.saidas_previstas += i.valor;
+      }
+      let saldo = saldoInicial;
+      const periodos = [...grupos.values()].map((g) => {
+        saldo += g.entradas_realizadas + g.entradas_previstas - g.saidas_realizadas - g.saidas_previstas;
+        const r2 = (n: number) => Math.round(n * 100) / 100;
+        return { ...g, entradas_realizadas: r2(g.entradas_realizadas), saidas_realizadas: r2(g.saidas_realizadas), entradas_previstas: r2(g.entradas_previstas),
+          saidas_previstas: r2(g.saidas_previstas), saldo: r2(saldo), futuro: g.periodo > hoje };
+      });
+      const porCategoria = new Map<string, { categoria: string; sentido: string; realizado: number; previsto: number }>();
+      for (const i of doPeriodo) {
+        const k = i.sentido + '|' + i.categoria;
+        const x = porCategoria.get(k) ?? { categoria: i.categoria, sentido: i.sentido, realizado: 0, previsto: 0 };
+        if (i.situacao === 'Realizado') x.realizado += i.valor; else x.previsto += i.valor;
+        porCategoria.set(k, x);
+      }
+      const primeiroNegativo = periodos.find((p) => p.saldo < 0);
+      return {
+        inicio, fim, hoje, agrupar: q.agrupar, saldo_atual: saldoAtual, saldo_inicial: Math.round(saldoInicial * 100) / 100,
+        saldo_final: periodos.at(-1)?.saldo ?? saldoInicial, primeiro_negativo: primeiroNegativo?.periodo ?? null,
+        totais: {
+          entradas_realizadas: doPeriodo.filter((i) => i.situacao === 'Realizado' && i.sentido === 'entrada').reduce((t, i) => t + i.valor, 0),
+          saidas_realizadas: doPeriodo.filter((i) => i.situacao === 'Realizado' && i.sentido === 'saida').reduce((t, i) => t + i.valor, 0),
+          entradas_previstas: doPeriodo.filter((i) => i.situacao !== 'Realizado' && i.sentido === 'entrada').reduce((t, i) => t + i.valor, 0),
+          saidas_previstas: doPeriodo.filter((i) => i.situacao !== 'Realizado' && i.sentido === 'saida').reduce((t, i) => t + i.valor, 0),
+        },
+        periodos, categorias: [...porCategoria.values()].sort((a, b) => b.realizado + b.previsto - a.realizado - a.previsto),
+        lancamentos: doPeriodo, contas: contas.rows,
+      };
     });
   });
 

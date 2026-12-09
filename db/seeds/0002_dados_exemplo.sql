@@ -12,6 +12,7 @@ declare
   v_med uuid; v_nota uuid; v_banco uuid; f uuid[] := '{}'; cat record;
   l1 uuid; l2 uuid; l3 uuid; l4 uuid; l5 uuid;
   v_conc1 uuid; v_conc2 uuid;
+  pj1 uuid; pj2 uuid; pj3 uuid; pj4 uuid; pj5 uuid;
 begin
   if exists (select 1 from public.clientes) then
     raise notice 'Dados de exemplo já existem: nada a fazer';
@@ -113,49 +114,68 @@ begin
     maq := maq || v_id;
   end loop;
 
-  -- ================================================================ PRODUÇÃO (60 dias)
-  -- recebimentos geram os lotes
-  for ct in select * from (values (ct1, 14, 9000), (ct2, 4, 9500), (ct3, 10, 7000), (ct4, 12, 6000)) x(id, caixas, pag) loop
-    insert into recebimentos (contrato_id, data, caixas, descricao, recebido_de, recebido_por, paginas_estimadas_caixa, agrupar_por)
-    values (ct.id, current_date - 62, ct.caixas, 'Remessa inicial', 'Responsável pelo arquivo do cliente', v_ger, ct.pag, 1)
-    returning id into v_rec;
-  end loop;
+  -- ================================================================ FUNÇÕES DA EQUIPE
+  update usuarios set funcao_id = (select id from funcoes where nome = 'Diretor / CEO') where id = v_adm;
+  update usuarios set funcao_id = (select id from funcoes where nome = 'Gestor de projeto'), telefone = '(31) 98888-0002' where id = v_ger;
+  update usuarios set funcao_id = (select id from funcoes where nome = 'Operador de scanner'), telefone = '(31) 98888-0003' where id = v_op;
 
-  -- apontamentos: dias úteis dos últimos 60 dias, enchendo os lotes em ordem
+  -- ================================================================ PROJETOS (cidade/local de trabalho)
+  insert into projetos (contrato_id, nome, cidade, uf, endereco_local, status, inicio, meta_diaria, paginas_previstas, responsavel_id, observacoes)
+  values (ct1, 'Arquivo Municipal', 'Vale Verde', 'MG', 'Rua do Arquivo, 45 — Centro', 'Em andamento', current_date - 62, 2600, 500000, v_ger,
+          'Equipe trabalhando dentro do arquivo, das 7h às 16h') returning id into pj1;
+  insert into projetos (contrato_id, nome, cidade, uf, endereco_local, status, inicio, meta_diaria, paginas_previstas, responsavel_id)
+  values (ct1, 'Secretaria de Obras', 'Vale Verde', 'MG', 'Av. das Indústrias, 300', 'Em andamento', current_date - 62, 1400, 280000, v_ger) returning id into pj2;
+  insert into projetos (contrato_id, nome, cidade, uf, endereco_local, status, inicio, meta_diaria, responsavel_id)
+  values (ct2, 'Câmara Municipal', 'Serra Azul', 'MG', 'Avenida Central, 250', 'Em andamento', current_date - 62, 400, v_ger) returning id into pj3;
+  insert into projetos (contrato_id, nome, cidade, uf, endereco_local, status, inicio, meta_diaria, responsavel_id)
+  values (ct3, 'Arquivo Central SEGED', 'Belo Horizonte', 'MG', 'Galpão DigitalGov', 'Em andamento', current_date - 62, 2000, v_adm) returning id into pj4;
+  insert into projetos (contrato_id, nome, cidade, uf, endereco_local, status, inicio, meta_diaria, responsavel_id)
+  values (ct4, 'Prontuários inativos', 'Belo Horizonte', 'MG', 'Rua das Acácias, 900 — subsolo', 'Em andamento', current_date - 62, 1500, v_ger) returning id into pj5;
+  insert into projetos (contrato_id, nome, cidade, uf, status, inicio, meta_diaria, paginas_previstas, responsavel_id, observacoes)
+  values (ct1, 'Arquivo da Saúde', 'Vale Verde', 'MG', 'Planejado', current_date + 20, 1200, 150000, v_ger, 'Começa depois da Secretaria de Obras');
+
+  update maquinas set projeto_id = pj1, contrato_id = ct1, unidade = 'Vale Verde' where id in (maq[1], maq[6]);
+  update maquinas set projeto_id = pj2, contrato_id = ct1, unidade = 'Vale Verde' where id = maq[2];
+  update maquinas set projeto_id = pj3, contrato_id = ct2, unidade = 'Serra Azul' where id = maq[4];
+  update maquinas set projeto_id = pj4, contrato_id = ct3, unidade = 'Belo Horizonte' where id = maq[3];
+  update maquinas set projeto_id = pj5, contrato_id = ct4, unidade = 'Belo Horizonte' where id = maq[5];
+
+  -- equipe com funções (com e sem login no sistema)
+  insert into projeto_equipe (projeto_id, usuario_id, nome, inicio) values (pj1, v_ger, '', current_date - 62), (pj1, v_op, '', current_date - 62),
+    (pj2, v_ger, '', current_date - 62), (pj5, v_op, '', current_date - 62), (pj4, v_adm, '', current_date - 62);
+  insert into projeto_equipe (projeto_id, nome, funcao_id, telefone, inicio)
+  select x.p, x.nome, (select id from funcoes where nome = x.f), x.tel, current_date - 62 from (values
+    (pj1, 'Joana Prado', 'Supervisor', '(31) 97777-1001'), (pj1, 'Rafael Lima', 'Preparador', null), (pj1, 'Lúcia Campos', 'Indexador', null),
+    (pj2, 'Marcos Teixeira', 'Operador de scanner', '(31) 97777-1002'), (pj2, 'Paula Reis', 'Preparador', null),
+    (pj3, 'Sérgio Alves', 'Operador de scanner', '(31) 97777-1003'), (pj4, 'Tânia Rocha', 'Supervisor', null), (pj4, 'Vítor Ramos', 'Operador de scanner', null),
+    (pj5, 'Clara Duarte', 'Preparador', null)) x(p, nome, f, tel);
+
+  -- custos do local
+  insert into projeto_custos (projeto_id, tipo, descricao, valor, recorrencia, dia_vencimento, inicio) values
+    (pj1, 'Aluguel do local', 'Sala de apoio ao lado do arquivo', 1800, 'Mensal', 10, current_date - 62),
+    (pj1, 'Café da manhã', 'Café da manhã da equipe (5 pessoas)', 650, 'Mensal', 5, current_date - 62),
+    (pj1, 'Hospedagem', 'Pousada para a equipe de fora', 2400, 'Mensal', 1, current_date - 62),
+    (pj1, 'Transporte', 'Frete das máquinas até Vale Verde', 900, 'Único', null, current_date - 62),
+    (pj2, 'Café da manhã', 'Café da manhã da equipe', 320, 'Mensal', 5, current_date - 62),
+    (pj3, 'Alimentação', 'Vale-refeição do operador', 550, 'Mensal', 5, current_date - 62),
+    (pj3, 'Hospedagem', 'Quarto mensal', 1100, 'Mensal', 1, current_date - 62);
+
+  -- painel público do primeiro projeto (link secreto)
+  update projetos set painel_ativo = true, painel_config = jsonb_build_object(
+    'titulo', 'Digitalização do Arquivo Municipal', 'subtitulo', 'Vale Verde/MG — acompanhamento diário',
+    'blocos', '{"hoje": true, "semana": true, "mes": true, "total": true, "meta": true, "saldo": true, "grafico": true, "maquinas": true, "pessoas": true}'::jsonb,
+    'pessoas', (select jsonb_agg(id) from projeto_equipe where projeto_id = pj1 and (usuario_id is not null or nome = 'Joana Prado')))
+   where id = pj1;
+
+  -- ================================================================ PRODUÇÃO (60 dias): projeto + máquina + dia
   for d in select g::date from generate_series(current_date - 60, current_date, interval '1 day') g where extract(isodow from g) < 6 loop
-    for ct in select * from (values (ct1, 3800), (ct2, 420), (ct3, 1900), (ct4, 1450)) x(id, media) loop
-      v_resto := (ct.media * (0.8 + random() * 0.4))::int;
-      while v_resto > 0 loop
-        select l.id, l.paginas_estimadas - l.paginas_digitalizadas falta into r from lotes l
-         where l.contrato_id = ct.id and l.paginas_digitalizadas < l.paginas_estimadas order by l.codigo limit 1;
-        exit when r.id is null;
-        v_pag := least(v_resto, r.falta);
-        insert into apontamentos (lote_id, maquina_id, operador_id, data, turno, paginas, imagens, horas)
-        values (r.id, maq[1 + (extract(doy from d)::int + v_resto) % 5], case when random() < 0.6 then v_op else v_ger end, d,
-                case when random() < 0.5 then 'Manhã' else 'Tarde' end, v_pag, (v_pag * 1.05)::int, round((v_pag / 900.0)::numeric, 1));
-        v_resto := v_resto - v_pag;
-      end loop;
+    for r in select * from (values (pj1, maq[1], 2500), (pj2, maq[2], 1300), (pj3, maq[4], 330), (pj4, maq[3], 1900), (pj5, maq[5], 1450)) x(p, m, media) loop
+      v_pag := (r.media * (0.8 + random() * 0.4))::int;
+      insert into apontamentos (projeto_id, maquina_id, operador_id, data, turno, paginas, imagens, horas)
+      values (r.p, r.m, case when r.p in (pj1, pj5) and random() < 0.6 then v_op else v_ger end, d,
+              case when random() < 0.5 then 'Manhã' else 'Tarde' end, v_pag, (v_pag * 1.05)::int, round((v_pag / 900.0)::numeric, 1));
     end loop;
   end loop;
-
-  -- qualidade: lotes totalmente digitalizados passam pelo CQ na data do último apontamento
-  for r in select l.id, l.paginas_digitalizadas, l.contrato_id, (select max(data) from apontamentos a where a.lote_id = l.id) ultima,
-                  row_number() over (partition by l.contrato_id order by l.codigo) n
-             from lotes l where l.paginas_digitalizadas >= l.paginas_estimadas and l.paginas_estimadas > 0 order by l.codigo loop
-    -- um lote de cada contrato fica esperando o CQ (etapa Qualidade)
-    if r.n = 1 and r.contrato_id in (ct3) then
-      update lotes set etapa_atual = 'Qualidade' where id = r.id;
-      continue;
-    end if;
-    j := (r.paginas_digitalizadas * (0.004 + random() * 0.01))::int;
-    insert into controle_qualidade (lote_id, data, amostra, aprovadas, reprovadas, motivos, usuario_id)
-    values (r.id, r.ultima, least(r.paginas_digitalizadas, 400), r.paginas_digitalizadas - j, 0,
-            case when j > 0 then '["Imagem desfocada", "Página dupla"]'::jsonb else '[]' end, v_ger);
-  end loop;
-  -- lotes em todas as etapas
-  update lotes set etapa_atual = 'Indexação' where id = (select id from lotes where contrato_id = ct1 and etapa_atual = 'Digitalização' order by codigo limit 1);
-  update lotes set etapa_atual = 'Preparação' where id = (select id from lotes where contrato_id = ct4 and etapa_atual = 'Recebido' order by codigo limit 1);
-  update lotes set etapa_atual = 'Devolvido' where id in (select id from lotes where contrato_id = ct1 and etapa_atual = 'Entrega' order by codigo limit 2);
 
   -- leituras do contador (a cada 15 dias) e manutenções
   for i in 1 .. array_length(maq, 1) loop
@@ -174,8 +194,8 @@ begin
 
   -- ocorrências e metas
   insert into metas (alvo, alvo_id, periodo, quantidade) values ('contrato', ct1, 'dia', 4000), ('operador', v_op, 'dia', 6000), ('maquina', maq[1], 'dia', 3000);
-  insert into ocorrencias (lote_id, tipo, descricao, usuario_id)
-  select id, 'Documento danificado', 'Caixa com folhas úmidas: separadas para secagem antes da digitalização', v_op from lotes where contrato_id = ct1 order by codigo desc limit 1;
+  insert into ocorrencias (projeto_id, tipo, descricao, usuario_id)
+  values (pj1, 'Documento danificado', 'Caixa com folhas úmidas: separadas para secagem antes da digitalização', v_op);
 
   -- ================================================================ MEDIÇÕES, NOTAS E FINANCEIRO
   -- faturada: mês passado do contrato 1
@@ -313,12 +333,12 @@ begin
   -- ================================================================ RENOVAÇÃO, TAREFAS, AGENDA, PORTAL
   perform app.gerar_renovacao(ct3, 'Vigência');
   insert into tarefas (titulo, descricao, tabela, registro_id, responsavel_id, prazo, prioridade, origem) values
-    ('Conferir boletim de medição de Serra Azul', 'Fiscal pediu a relação de lotes por caixa', 'contratos', ct2, v_ger, current_date + 1, 'Alta', 'manual'),
+    ('Conferir boletim de medição de Serra Azul', 'Fiscal pediu a produção por dia e por máquina', 'contratos', ct2, v_ger, current_date + 1, 'Alta', 'manual'),
     ('Separar caixas da remessa 2 de Vale Verde', null, 'contratos', ct1, v_op, current_date, 'Média', 'manual'),
     ('Renovar certidão municipal', 'Vence em 6 dias', 'certidoes', null, v_adm, current_date + 3, 'Crítica', 'manual');
   insert into eventos_agenda (titulo, tipo, inicio, fim, participantes, local) values
     ('Visita técnica — Hospital Bom Pastor', 'Visita', (current_date + 2 + time '14:00') at time zone 'America/Sao_Paulo', (current_date + 2 + time '16:00') at time zone 'America/Sao_Paulo', array[v_ger], 'Rua das Acácias, 900'),
-    ('Entrega de lotes — Vale Verde', 'Entrega', (current_date + 5 + time '10:00') at time zone 'America/Sao_Paulo', null, array[v_ger, v_op], 'Arquivo Municipal');
+    ('Visita ao projeto — Arquivo Municipal de Vale Verde', 'Entrega', (current_date + 5 + time '10:00') at time zone 'America/Sao_Paulo', null, array[v_ger, v_op], 'Arquivo Municipal');
   insert into usuarios_portal (cliente_id, nome, email) values (cl2, 'Diego Souza (fiscal)', 'fiscal@serraazul.exemplo.leg.br');
   insert into solicitacoes_portal (cliente_id, contrato_id, assunto, mensagem)
   values (cl2, ct2, 'Retirada de nova remessa', 'Temos mais 6 caixas de processos de 2019 prontas para envio. Podem agendar a retirada?');

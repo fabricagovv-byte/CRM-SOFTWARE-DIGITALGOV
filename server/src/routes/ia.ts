@@ -77,7 +77,7 @@ type Ferramenta = { def: Anthropic.Beta.BetaTool; executar: (c: pg.PoolClient, e
 const FERRAMENTAS: Ferramenta[] = [
   {
     def: {
-      name: 'buscar_registros', description: 'Procura clientes, contratos, licitações e lotes pelo nome, código, número ou CNPJ.',
+      name: 'buscar_registros', description: 'Procura clientes, contratos, projetos (cidades) e licitações pelo nome, código, número, cidade ou CNPJ.',
       input_schema: { type: 'object', properties: { termo: { type: 'string' } }, required: ['termo'] },
     },
     executar: async (c, e) => {
@@ -89,7 +89,7 @@ const FERRAMENTAS: Ferramenta[] = [
         union all
         (select 'licitacao', codigo, coalesce(orgao_nome, '') || ' — ' || objeto, status from licitacoes where not arquivado and (codigo ilike $1 or objeto ilike $1 or orgao_nome ilike $1) limit 8)
         union all
-        (select 'lote', codigo, etapa_atual, status from lotes where not arquivado and codigo ilike $1 limit 8)`, [t])).rows;
+        (select 'projeto', codigo, nome || ' — ' || cidade || '/' || uf, status from projetos where not arquivado and (codigo ilike $1 or nome ilike $1 or cidade ilike $1) limit 8)`, [t])).rows;
     },
   },
   {

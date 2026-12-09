@@ -152,6 +152,7 @@ export const TIPOS: Record<string, Tipo> = {
     nome: 'Produção histórica', modulo: 'producao', tabela: 'apontamentos',
     colunas: [
       { chave: 'contrato', rotulo: 'Número ou código do contrato', obrigatorio: true, exemplo: '045/2025' },
+      { chave: 'projeto', rotulo: 'Projeto (código ou nome)', exemplo: 'PRJ-2026-001', ajuda: 'Opcional: liga a produção à cidade/local' },
       { chave: 'data', rotulo: 'Data', obrigatorio: true, exemplo: '10/11/2025' },
       { chave: 'paginas', rotulo: 'Páginas', obrigatorio: true, exemplo: '3.500' },
       { chave: 'operador_email', rotulo: 'E-mail do operador', exemplo: '' },
@@ -163,9 +164,10 @@ export const TIPOS: Record<string, Tipo> = {
       const d = data(obrig(l, 'data', 'Data'), 'Data');
       const pag = num(obrig(l, 'paginas', 'Páginas'), 'Páginas')!;
       if (pag <= 0 || !Number.isInteger(pag)) throw new Error('Páginas deve ser um número inteiro positivo');
-      // a produção histórica fica num lote próprio do contrato, já entregue
-      let lote = (await c.query(`select id from lotes where contrato_id = $1 and descricao = 'Produção histórica importada' and not arquivado`, [contrato])).rows[0]?.id;
-      if (!lote) lote = await inserir(c, 'lotes', { contrato_id: contrato, descricao: 'Produção histórica importada', etapa_atual: 'Entrega', status: 'Concluído' });
+      const projeto = l.projeto?.trim()
+        ? (await c.query(`select id from projetos where contrato_id = $1 and not arquivado and (upper(codigo) = upper($2) or app.norm(nome) = app.norm($2)) limit 1`, [contrato, l.projeto.trim()])).rows[0]?.id
+        : null;
+      if (l.projeto?.trim() && !projeto) throw new Error(`Projeto ${l.projeto} não encontrado neste contrato`);
       const maq = l.maquina?.trim() ? (await c.query(`select id from maquinas where codigo = $1 or serie = $1`, [l.maquina.trim()])).rows[0]?.id : null;
       if (l.maquina?.trim() && !maq) throw new Error(`Máquina ${l.maquina} não encontrada`);
       const operador = (await idUsuario(c, l.operador_email)) ?? (await c.query(`select app.usuario_id() id`)).rows[0].id;
@@ -173,7 +175,7 @@ export const TIPOS: Record<string, Tipo> = {
         [contrato, d, pag, operador])).rowCount;
       return {
         duplicada: dup ? 'Mesmo contrato, data, operador e páginas já importados' : undefined,
-        dados: { lote_id: lote, contrato_id: contrato, maquina_id: maq, operador_id: operador, data: d, paginas: pag,
+        dados: { projeto_id: projeto, contrato_id: contrato, maquina_id: maq, operador_id: operador, data: d, paginas: pag,
           horas: num(l.horas, 'Horas'), historico: true },
       };
     },

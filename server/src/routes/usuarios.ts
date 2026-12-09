@@ -9,7 +9,9 @@ const LISTA: DefLista = {
   colunas: {
     nome: { sql: 'u.nome', rotulo: 'Nome' },
     email: { sql: 'u.email::text', rotulo: 'E-mail' },
-    perfil: { sql: 'u.perfil::text', rotulo: 'Perfil', tipo: 'status' },
+    funcao: { sql: '(select f.nome from funcoes f where f.id = u.funcao_id)', rotulo: 'Função' },
+    perfil: { sql: 'u.perfil::text', rotulo: 'Perfil de acesso', tipo: 'status' },
+    telefone: { sql: 'u.telefone', rotulo: 'Telefone' },
     meta_diaria_paginas: { sql: 'u.meta_diaria_paginas', rotulo: 'Meta diária (páginas)', tipo: 'numero' },
     dois_fatores: { sql: 'u.dois_fatores', rotulo: '2 fatores', tipo: 'booleano' },
     ultimo_acesso: { sql: 'u.ultimo_acesso', rotulo: 'Último acesso', tipo: 'datahora' },
@@ -24,6 +26,7 @@ const LISTA: DefLista = {
   busca: ['u.nome', 'u.email'],
   filtros: {
     perfil: (p) => `u.perfil::text = ${p}`,
+    funcao_id: (p) => `u.funcao_id = ${p}::uuid`,
     situacao: (p) => `(case when u.arquivado then 'Arquivado' when not u.ativo then 'Inativo'
                  when u.bloqueado_ate > now() then 'Bloqueado' when u.ultimo_acesso is null then 'Convidado'
                  else 'Ativo' end) = ${p}`,
@@ -38,10 +41,12 @@ const corpo = z.object({
   email: z.string().trim().toLowerCase().email('E-mail inválido'),
   perfil: z.enum(['ADM', 'GERENTE', 'SUPORTE']),
   meta_diaria_paginas: z.coerce.number().int().min(0).nullable().optional(),
+  funcao_id: z.string().uuid().nullable().optional().or(z.literal('').transform(() => null)),
+  telefone: z.string().trim().max(30).nullable().optional(),
   ativo: z.boolean().optional(),
 });
 
-const COLS = `id, nome, email::text, perfil, meta_diaria_paginas, ativo, dois_fatores, ultimo_acesso,
+const COLS = `id, nome, email::text, perfil, meta_diaria_paginas, funcao_id, telefone, ativo, dois_fatores, ultimo_acesso,
   tentativas_falhas, bloqueado_ate, deve_trocar_senha, senha_alterada_em, termo_versao_aceita, termo_aceito_em,
   criado_em, atualizado_em, arquivado,
   (select nome from usuarios_nomes n where n.id = usuarios.criado_por) as criado_por_nome`;
@@ -83,8 +88,8 @@ export async function rotasUsuarios(app: FastifyInstance) {
     return comContexto(req, async (c) => {
       await exigirPermissao(c, 'usuarios', 'criar');
       const r = await c.query(
-        `insert into usuarios (nome, email, perfil, meta_diaria_paginas, ativo) values ($1, $2, $3, $4, coalesce($5, true))
-         returning id`, [b.nome, b.email, b.perfil, b.meta_diaria_paginas ?? null, b.ativo ?? null]);
+        `insert into usuarios (nome, email, perfil, meta_diaria_paginas, ativo, funcao_id, telefone) values ($1, $2, $3, $4, coalesce($5, true), $6, $7)
+         returning id`, [b.nome, b.email, b.perfil, b.meta_diaria_paginas ?? null, b.ativo ?? null, b.funcao_id ?? null, b.telefone || null]);
       const id = r.rows[0].id;
       const t = await c.query(`select app.gerar_token_usuario($1, 'convite') as t`, [id]);
       return { id, link: `/acesso/${t.rows[0].t}` };
@@ -97,8 +102,9 @@ export async function rotasUsuarios(app: FastifyInstance) {
     return comContexto(req, async (c) => {
       await exigirPermissao(c, 'usuarios', 'editar');
       const r = await c.query(
-        `update usuarios set nome = $2, email = $3, perfil = $4, meta_diaria_paginas = $5, ativo = coalesce($6, ativo)
-          where id = $1 returning id`, [id, b.nome, b.email, b.perfil, b.meta_diaria_paginas ?? null, b.ativo ?? null]);
+        `update usuarios set nome = $2, email = $3, perfil = $4, meta_diaria_paginas = $5, ativo = coalesce($6, ativo),
+                funcao_id = $7, telefone = $8
+          where id = $1 returning id`, [id, b.nome, b.email, b.perfil, b.meta_diaria_paginas ?? null, b.ativo ?? null, b.funcao_id ?? null, b.telefone || null]);
       if (!r.rowCount) throw new ErroHttp(404, 'Usuário não encontrado');
       return { id };
     });
