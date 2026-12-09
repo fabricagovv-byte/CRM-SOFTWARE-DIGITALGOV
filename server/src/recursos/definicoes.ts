@@ -1,6 +1,7 @@
 // Definição dos cadastros (campos do formulário, colunas e filtros das listas) de todos os módulos.
 import { ErroHttp } from '../db.js';
 import { registrar, type Campo, type FiltroFront } from '../lib/recurso.js';
+import { validarCamposExtras } from '../lib/camposExtras.js';
 
 const ops = (xs: string[]) => xs.map((v) => ({ valor: v, rotulo: v }));
 const nomeUsuario = (col: string) => `(select nome from usuarios_nomes n where n.id = ${col})`;
@@ -239,9 +240,9 @@ registrar({
     { chave: 'responsavel_id', rotulo: 'Responsável', tipo: 'selecao', ref: 'usuarios' },
   ],
   extras: `(select row_to_json(s) from contratos_saldo s where s.id = x.id) as saldo`,
-  antesSalvar: (_c, d) => {
+  antesSalvar: async (c, d, _u, id) => {
     if (d.retencoes === null) d.retencoes = '{}';
-    if (d.campos_extras === null) d.campos_extras = '{}';
+    await validarCamposExtras(c, 'contratos', d, !id);
     if (d.valor_total == null && d.paginas_contratadas != null && d.valor_pagina != null) {
       d.valor_total = Math.round(Number(d.paginas_contratadas) * Number(d.valor_pagina) * 100) / 100;
     }
@@ -509,8 +510,9 @@ registrar({
            (select row_to_json(s) from contratos_saldo s where s.id = x.contrato_id) as contrato_saldo,
            (select numero from contratos c where c.id = x.contrato_id) as contrato_numero,
            (select coalesce(nome_fantasia, razao_social) from clientes cl join contratos c on c.cliente_id = cl.id where c.id = x.contrato_id) as cliente_nome`,
-  antesSalvar: (_c, d) => {
-    for (const k of ['painel_config', 'campos_extras']) if (d[k] === null) d[k] = '{}';
+  antesSalvar: async (c, d, _u, id) => {
+    if (d.painel_config === null) d.painel_config = '{}';
+    await validarCamposExtras(c, 'projetos', d, !id);
     if (typeof d.logo === 'string' && d.logo && !/^data:image\/(png|jpe?g|svg\+xml|webp|gif);base64,/.test(d.logo)) throw new ErroHttp(400, 'Logo: envie uma imagem PNG, JPG, SVG ou WebP');
     if (typeof d.logo === 'string' && d.logo.length > 1_500_000) throw new ErroHttp(400, 'Logo muito grande (máximo 1 MB)');
   },
@@ -1527,7 +1529,7 @@ registrar({
     { nome: 'rotulo', rotulo: 'Nome do campo', tipo: 'texto', obrigatorio: true, largura: 2 },
     { nome: 'chave', rotulo: 'Identificador', tipo: 'texto', criarApenas: true, ajuda: 'Gerado a partir do nome, se ficar em branco' },
     { nome: 'tipo', rotulo: 'Tipo', tipo: 'opcao', opcoes: ['texto', 'texto_longo', 'numero', 'moeda', 'data', 'lista', 'sim_nao'], obrigatorio: true, padrao: 'texto' },
-    { nome: 'opcoes', rotulo: 'Opções da lista', tipo: 'json', largura: 3, ajuda: 'Uma por linha (só para o tipo lista)', visivelSe: { campo: 'tipo', valores: ['lista'] } },
+    { nome: 'opcoes', rotulo: 'Opções da lista', tipo: 'texto_longo', largura: 3, ajuda: 'Separe por vírgula ou uma por linha', visivelSe: { campo: 'tipo', valores: ['lista'] } },
     { nome: 'obrigatorio', rotulo: 'Obrigatório', tipo: 'booleano' },
     { nome: 'ajuda', rotulo: 'Texto de ajuda', tipo: 'texto', largura: 2 },
     { nome: 'ordem', rotulo: 'Ordem', tipo: 'inteiro', padrao: 0 },
@@ -1538,7 +1540,7 @@ registrar({
       d.chave = d.rotulo.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'c_$1').slice(0, 40) || 'campo';
     }
     if (d.opcoes !== undefined) {
-      const v = typeof d.opcoes === 'string' ? (() => { try { return JSON.parse(d.opcoes as string); } catch { return (d.opcoes as string).split('\n'); } })() : d.opcoes;
+      const v = typeof d.opcoes === 'string' ? (() => { try { const j = JSON.parse(d.opcoes as string); if (Array.isArray(j)) return j; } catch { /* texto */ } return (d.opcoes as string).split(/\r?\n|,/); })() : d.opcoes;
       d.opcoes = Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : null;
     }
   },

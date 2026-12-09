@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, ArchiveRestore, Pencil, Search } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { FormCamposExtras, TABELAS_EXTRAS, VerCamposExtras } from './CamposExtras';
 import { api, ErroApi } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { fmtData, fmtDataHora, fmtMoeda, fmtNumero, fmtPct } from '../lib/formato';
@@ -232,7 +233,7 @@ export function visivel(c: CampoEsq, dados: Registro) {
 }
 
 /** Campos que apontam para um "pai" escolhido no mesmo formulário (contatos do cliente, empenhos do contrato…). */
-const PAI_DE_REF: Record<string, string> = { contatos: 'cliente_id', empenhos: 'contrato_id', lotes: 'contrato_id', medicoes: 'contrato_id', itens_contrato: 'contrato_id' };
+const PAI_DE_REF: Record<string, string> = { contatos: 'cliente_id', empenhos: 'contrato_id', projetos: 'contrato_id', medicoes: 'contrato_id', itens_contrato: 'contrato_id' };
 
 export function Formulario({ esquema, dados, mudar, criando, erros = {}, fixos = [], campos, notas = {} }: {
   esquema: Esquema; dados: Registro; mudar: (d: Registro) => void; criando: boolean; erros?: Record<string, string>;
@@ -267,6 +268,9 @@ export function Formulario({ esquema, dados, mudar, criando, erros = {}, fixos =
           </div>
         </fieldset>
       ))}
+      {esquema.campos.some((c) => c.nome === 'campos_extras') && TABELAS_EXTRAS.includes(esquema.nome) && (
+        <FormCamposExtras tabela={esquema.nome} valor={dados.campos_extras} onChange={(v) => mudar({ ...dados, campos_extras: v })} />
+      )}
     </div>
   );
 }
@@ -389,6 +393,7 @@ export function DadosRegistro({ esquema, registro, ocultar = [] }: { esquema: Es
           </dl>
         </section>
       ))}
+      {TABELAS_EXTRAS.includes(esquema.nome) && !ocultar.includes('campos_extras_ver') && <VerCamposExtras tabela={esquema.nome} valor={registro.campos_extras} />}
     </div>
   );
 }

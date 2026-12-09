@@ -13,10 +13,14 @@ import { Auditoria } from './pages/Auditoria';
 import { EmBreve, MeuPerfil, NaoEncontrado } from './pages/Outras';
 import { DetalheCliente, PaginaClientes } from './pages/clientes/Clientes';
 import { DetalheContrato, NovoContrato, PaginaContratos } from './pages/contratos/Contratos';
-import { DetalheLote, DetalheMaquina, PaginaLotes, PaginaMaquinas, PaginaProducao, RegistrarProducao } from './pages/operacao/Operacao';
+import { DetalheMaquina, LancarProducao, PaginaMaquinas, PaginaProducao } from './pages/operacao/Operacao';
+import { DetalheProjeto, PaginaProjetos } from './pages/projetos/Projetos';
+import { PainelPublico } from './pages/painel/PainelPublico';
 import { DetalheMedicao, DetalheNota, DetalheRenovacao, PaginaMedicoes, PaginaNotas, PaginaRenovacoes } from './pages/faturamento/Faturamento';
-import { DetalhePagar, DetalheReceber, PaginaBancos, PaginaCaixa, PaginaDre, PaginaPagar, PaginaReceber } from './pages/faturamento/Financeiro';
+import { PaginaFluxoCaixa } from './pages/faturamento/FluxoCaixa';
+import { DetalhePagar, DetalheReceber, PaginaBancos, PaginaDre, PaginaPagar, PaginaReceber } from './pages/faturamento/Financeiro';
 import { DetalheLicitacao, DetalheProposta, PaginaFunil, PaginaLicitacoes, PaginaPropostas, PaginaSimulador } from './pages/comercial/Comercial';
+import { ModelosProposta } from './pages/comercial/GeradorProposta';
 import { PaginaAvisos, PaginaTarefas } from './pages/Comunicacao';
 import { PaginaImportacao, PaginaRelatorios } from './pages/Relatorios';
 import { PortalLogin, PortalPainel } from './pages/portal/Portal';
@@ -62,16 +66,17 @@ function RotasModulos() {
     ['clientes', 'clientes', <PaginaClientes />], ['clientes', 'clientes/novo', <Navigate to="/clientes?novo=1" replace />], ['clientes', 'clientes/:id', <DetalheCliente />],
     ['contratos', 'contratos', <PaginaContratos />], ['contratos', 'contratos/novo', <NovoContrato />], ['contratos', 'contratos/:id', <DetalheContrato />],
     ['maquinas', 'maquinas', <PaginaMaquinas />], ['maquinas', 'maquinas/:id', <DetalheMaquina />],
-    ['producao', 'producao', <PaginaProducao />], ['producao', 'producao/registrar', <RegistrarProducao />],
-    ['lotes', 'lotes', <PaginaLotes />], ['lotes', 'lotes/:id', <DetalheLote />],
+    ['projetos', 'projetos', <PaginaProjetos />], ['projetos', 'projetos/:id', <DetalheProjeto />],
+    ['producao', 'producao', <PaginaProducao />], ['producao', 'producao/lancar', <LancarProducao />],
+    ['producao', 'producao/registrar', <Navigate to="/producao/lancar" replace />],
     ['medicoes', 'medicoes', <PaginaMedicoes />], ['medicoes', 'medicoes/:id', <DetalheMedicao />],
     ['notas', 'notas', <PaginaNotas />], ['notas', 'notas/:id', <DetalheNota />],
     ['receber', 'receber', <PaginaReceber />], ['receber', 'receber/:id', <DetalheReceber />],
     ['pagar', 'pagar', <PaginaPagar />], ['pagar', 'pagar/:id', <DetalhePagar />],
-    ['bancos', 'bancos', <PaginaBancos />], ['caixa', 'caixa', <PaginaCaixa />], ['dre', 'dre', <PaginaDre />],
+    ['bancos', 'bancos', <PaginaBancos />], ['caixa', 'caixa', <PaginaFluxoCaixa />], ['dre', 'dre', <PaginaDre />],
     ['renovacoes', 'renovacoes', <PaginaRenovacoes />], ['renovacoes', 'renovacoes/:id', <DetalheRenovacao />],
     ['funil', 'funil', <PaginaFunil />],
-    ['propostas', 'propostas', <PaginaPropostas />], ['propostas', 'propostas/simulador', <PaginaSimulador />], ['propostas', 'propostas/:id', <DetalheProposta />],
+    ['propostas', 'propostas', <PaginaPropostas />], ['propostas', 'propostas/simulador', <PaginaSimulador />], ['propostas', 'propostas/modelos', <ModelosProposta />], ['propostas', 'propostas/:id', <DetalheProposta />],
     ['licitacoes', 'licitacoes', <PaginaLicitacoes />], ['licitacoes', 'licitacoes/:id', <DetalheLicitacao />],
     ['avisos', 'avisos', <PaginaAvisos />],
     ['tarefas', 'tarefas', <PaginaTarefas />], ['tarefas', 'tarefas/nova', <PaginaTarefas nova />],
@@ -85,6 +90,7 @@ function RotasModulos() {
         <Route path="usuarios" element={<Modulo codigo="usuarios"><PaginaUsuarios /></Modulo>} />
         <Route path="usuarios/permissoes" element={<Modulo codigo="usuarios"><PaginaUsuarios aba="permissoes" /></Modulo>} />
         <Route path="usuarios/limites" element={<Modulo codigo="usuarios"><PaginaUsuarios aba="limites" /></Modulo>} />
+        <Route path="usuarios/funcoes" element={<Modulo codigo="usuarios"><PaginaUsuarios aba="funcoes" /></Modulo>} />
         <Route path="usuarios/:id" element={<Modulo codigo="usuarios"><DetalheUsuario /></Modulo>} />
         <Route path="configuracoes" element={<Modulo codigo="configuracoes"><Configuracoes /></Modulo>} />
         <Route path="configuracoes/:secao" element={<Modulo codigo="configuracoes"><Configuracoes /></Modulo>} />
@@ -111,6 +117,8 @@ export function App() {
               {/* portal do cliente: sessão própria, fora do CRM interno */}
               <Route path="/portal" element={<PortalLogin />} />
               <Route path="/portal/painel" element={<PortalPainel />} />
+              {/* painel do projeto por link secreto (gestor e CEO, sem login) */}
+              <Route path="/p/:token" element={<PainelPublico />} />
               <Route path="/*" element={
                 <ProvedorAuth>
               <Routes>

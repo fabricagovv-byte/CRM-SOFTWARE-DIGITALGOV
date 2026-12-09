@@ -1,6 +1,6 @@
 // Módulos 3 e 4: Funil de vendas, Simulador de preço, Propostas e Licitações (radar, quadro, calendário, sessão).
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calculator, CalendarClock, Copy, FileUp, Gavel, Radar, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { Calculator, CalendarClock, Copy, FileText, FileUp, Gavel, Radar, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../../lib/api';
@@ -8,7 +8,7 @@ import { useAuth } from '../../lib/auth';
 import { fmtData, fmtDataHora, fmtMoeda, fmtNumero } from '../../lib/formato';
 import { DetalheCadastro, lerNumero, PainelCadastro, PaginaCadastro, SubLista, type Registro } from '../../components/Cadastro';
 import { Calendario, faixaMes, type EventoCal } from '../../components/Calendario';
-import { BotaoDocumento } from '../../components/Documento';
+import { GerarProposta } from './GeradorProposta';
 import { Kanban } from '../../components/Kanban';
 import {
   Abas, Botao, CabecalhoPagina, Campo, Cartao, cx, Entrada, ErroCaixa, Esqueleto, Etiqueta, Modal, Selecao, useConfirmar, useToast, Vazio,
@@ -179,7 +179,10 @@ export function PaginaPropostas() {
   const [params] = useSearchParams();
   return <PaginaCadastro recurso="propostas" caminho={[{ rotulo: 'Comercial' }, { rotulo: 'Propostas' }]}
     inicialNovo={params.get('cliente') ? { cliente_id: params.get('cliente') } : undefined}
-    acoes={<Botao variante="secundario" icone={<Calculator className="h-4 w-4" />} onClick={() => nav('/propostas/simulador')}>Simulador</Botao>} />;
+    acoes={<>
+      <Botao variante="secundario" icone={<FileText className="h-4 w-4" />} onClick={() => nav('/propostas/modelos')}>Gerador de propostas</Botao>
+      <Botao variante="secundario" icone={<Calculator className="h-4 w-4" />} onClick={() => nav('/propostas/simulador')}>Simulador</Botao>
+    </>} />;
 }
 
 const TRANS_PROPOSTA: Record<string, string[]> = {
@@ -221,7 +224,7 @@ export function DetalheProposta() {
           {pode('propostas', 'criar') && <Botao variante="fantasma" icone={<Copy className="h-4 w-4" />} onClick={async () => {
             try { const x = await api.post<{ id: string }>(`/api/propostas/${id}/duplicar`); toast('Proposta duplicada'); nav(`/propostas/${x.id}`); } catch (e) { toast((e as Error).message, 'erro'); }
           }}>Duplicar</Botao>}
-          <BotaoDocumento chave="proposta_comercial" id={id} rotulo="Documento" variante="fantasma" />
+          <GerarProposta id={id} />
         </>}
         filhos={[{ recurso: 'itens_proposta', rotulo: 'Itens' }]} />
       <Modal aberto={sim} aoFechar={() => setSim(false)} titulo="Simulador de preço" largura="max-w-5xl">

@@ -1,4 +1,4 @@
-// Módulos 14 e 15: Relatórios (catálogo, filtros, tela/Excel/e-mail, modelos de documento, agendados) e Importação.
+// Módulos 14 e 15: Relatórios (catálogo, filtros, tela/PDF/Word/Excel/CSV/e-mail, com a logo da empresa, modelos de documento, agendados) e Importação.
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Download, FileSpreadsheet, Mail, Play, Save, Upload, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -15,12 +15,17 @@ import {
 import { TabelaSimples } from './operacao/Operacao';
 
 interface ItemCatalogo { codigo: string; nome: string; categoria: string; filtros: string[] }
-interface Resultado { relatorio: { codigo: string; nome: string }; colunas: { chave: string; rotulo: string; tipo?: string; total?: boolean }[]; linhas: Record<string, unknown>[]; totais: Record<string, number> }
+interface Resultado { relatorio: { codigo: string; nome: string }; colunas: { chave: string; rotulo: string; tipo?: string; total?: boolean }[]; linhas: Record<string, unknown>[]; totais: Record<string, number>; logo?: string | null }
 
 const REF_FILTRO: Record<string, { recurso: string; rotulo: string }> = {
   cliente: { recurso: 'clientes', rotulo: 'Cliente' }, contrato: { recurso: 'contratos', rotulo: 'Contrato' },
   operador: { recurso: 'usuarios', rotulo: 'Operador' }, maquina: { recurso: 'maquinas', rotulo: 'Máquina' },
+  projeto: { recurso: 'projetos', rotulo: 'Projeto (cidade)' },
 };
+
+const FORMATOS: [string, string, string][] = [
+  ['pdf', 'PDF', 'text-red-600'], ['docx', 'Word', 'text-blue-700'], ['xlsx', 'Excel', 'text-emerald-700'], ['csv', 'CSV', 'text-slate-600'],
+];
 
 function ExecutarRelatorio({ item }: { item: ItemCatalogo }) {
   const toast = useToast();
@@ -51,15 +56,19 @@ function ExecutarRelatorio({ item }: { item: ItemCatalogo }) {
             </Campo>
           ))}
           <Botao icone={<Play className="h-4 w-4" />} carregando={rodando} onClick={rodar}>Gerar</Botao>
-          <a href={`/api/relatorios/executar/${item.codigo}${qs({ ...filtros, formato: 'xlsx' })}`}
-            className="inline-flex h-9 items-center gap-2 rounded-lg border border-borda bg-white px-3 text-sm font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900">
-            <Download className="h-4 w-4" />Excel</a>
+          <div className="inline-flex overflow-hidden rounded-lg border border-borda dark:border-slate-700" role="group" aria-label="Baixar">
+            {FORMATOS.map(([fmt, rot, cor]) => (
+              <a key={fmt} href={`/api/relatorios/executar/${item.codigo}${qs({ ...filtros, formato: fmt })}`}
+                className={cx('inline-flex h-9 items-center gap-1.5 border-r border-borda bg-white px-3 text-sm font-medium last:border-r-0 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800', cor)}>
+                <Download className="h-3.5 w-3.5" />{rot}</a>
+            ))}
+          </div>
           <Botao variante="secundario" icone={<Mail className="h-4 w-4" />} onClick={() => setEmail(true)}>Enviar por e-mail</Botao>
         </div>
       </Cartao>
       {erro ? <ErroCaixa erro={erro} /> : null}
       {res && (
-        <Cartao titulo={`${fmtNumero(res.linhas.length)} linha(s)`} corpo={false}>
+        <Cartao titulo={<span className="flex items-center gap-3">{res.logo && <img src={res.logo} alt="" className="h-8 max-w-32 object-contain" />}{res.relatorio.nome} · {fmtNumero(res.linhas.length)} linha(s)</span>} corpo={false}>
           {!res.linhas.length ? <Vazio titulo="Nada no período escolhido" /> : (
             <div className="max-h-[60vh] overflow-auto">
               <table className="w-full text-[13px]">

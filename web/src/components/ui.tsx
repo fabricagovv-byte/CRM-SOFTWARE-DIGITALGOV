@@ -63,7 +63,7 @@ export function Selecao({ erro, className, children, ...p }: SelectHTMLAttribute
   return <select {...p} className={cx('campo pr-8', erro && 'campo-erro', className)}>{children}</select>;
 }
 
-export function AreaTexto({ erro, className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement> & { erro?: boolean }) {
+export function AreaTexto({ erro, className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement> & { erro?: boolean; ref?: React.Ref<HTMLTextAreaElement> }) {
   return <textarea {...p} className={cx('campo min-h-[90px]', erro && 'campo-erro', className)} />;
 }
 

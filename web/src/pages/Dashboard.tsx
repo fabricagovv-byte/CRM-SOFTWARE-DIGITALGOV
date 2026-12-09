@@ -1,6 +1,6 @@
 // Dashboard por perfil (Módulo 1). Tudo calculado no banco e filtrado por RLS: cada perfil recebe só os blocos que pode ver.
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Banknote, CalendarClock, FileText, Gauge, KeyRound, Layers, ShieldAlert, TrendingDown, TrendingUp, Users, Wallet } from 'lucide-react';
+import { AlertTriangle, Banknote, CalendarClock, FileText, Gauge, KeyRound, MapPin, ShieldAlert, TrendingDown, TrendingUp, Users, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, qs } from '../lib/api';
@@ -20,13 +20,13 @@ interface Dados {
   atividade_recente?: { id: number; data_hora: string; usuario: string; tabela: string; acao: string; descricao: string | null }[];
   acessos_por_dia?: { dia: string; acessos: number }[];
   producao: { hoje: number; meta_dia: number; por_dia: { dia: string; paginas: number; meta: number }[] };
-  meus_lotes?: { id: string; codigo: string; etapa_atual: string; paginas_estimadas: number; paginas_digitalizadas: number; contrato: string }[];
+  meus_projetos?: { id: string; nome: string; cidade: string; uf: string; meta_diaria: number | null; paginas_hoje: number; contrato: string; minhas_hoje: number }[];
   minhas_tarefas?: { id: string; titulo: string; prazo: string | null; prioridade: string; status: string; atrasada: boolean }[];
   meus_avisos?: Aviso[];
   producao_maquina?: { maquina: string; paginas: number }[];
   producao_operador?: { operador: string; paginas: number; meta_dia: number | null }[];
   saldos_contratos?: { id: string; codigo: string; numero: string; cliente: string; pct_consumido: number; saldo_paginas: number; paginas_totais: number; previsao_termino: string | null; dias_para_vencer: number | null }[];
-  lotes_por_etapa?: { etapa: string; n: number; paginas: number }[];
+  producao_projetos?: { id: string; nome: string; cidade: string; uf: string; meta_diaria: number | null; paginas_hoje: number; media_diaria: number | null; paginas: number }[];
   medicoes_aprovar?: { id: string; codigo: string; contrato: string; periodo_fim: string; valor_bruto: number; status: string }[];
   licitacoes_semana?: { id: string; codigo: string; orgao_nome: string; objeto: string; data_abertura: string; status: string }[];
   avisos_criticos?: Aviso[];
@@ -98,20 +98,20 @@ function PainelSuporte({ d }: { d: Dados }) {
         <Indicador rotulo="Minha produção hoje" valor={`${fmtNumero(d.producao.hoje)} pág.`} icone={<Gauge className="h-4 w-4" />}
           detalhe={d.producao.meta_dia ? `Meta ${fmtNumero(d.producao.meta_dia)} · ${pct}%` : 'Meta não definida'}
           tom={pct === null ? undefined : pct >= 100 ? 'ok' : pct < 50 && new Date().getHours() >= 14 ? 'alerta' : undefined} />
-        <Indicador rotulo="Lotes comigo" valor={fmtNumero(d.meus_lotes?.length)} icone={<Layers className="h-4 w-4" />} aoClicar={() => nav('/lotes')} />
+        <Indicador rotulo="Meus projetos" valor={fmtNumero(d.meus_projetos?.length)} icone={<MapPin className="h-4 w-4" />} aoClicar={() => nav('/producao/lancar')} />
         <Indicador rotulo="Tarefas abertas" valor={fmtNumero(d.minhas_tarefas?.length)} icone={<CalendarClock className="h-4 w-4" />}
           detalhe={`${d.minhas_tarefas?.filter((t) => t.atrasada).length ?? 0} atrasada(s)`} tom={d.minhas_tarefas?.some((t) => t.atrasada) ? 'alerta' : undefined} aoClicar={() => nav('/tarefas')} />
-        <button onClick={() => nav('/producao/registrar')} className="rounded-xl bg-primaria px-4 py-4 text-base font-semibold text-white hover:bg-primaria-hover">Registrar produção</button>
+        <button onClick={() => nav('/producao/lancar')} className="rounded-xl bg-primaria px-4 py-4 text-base font-semibold text-white hover:bg-primaria-hover">Lançar produção</button>
       </div>
       <BlocoProducao d={d} />
       <div className="grid gap-4 lg:grid-cols-3">
-        <Cartao titulo="Meus lotes em andamento" corpo={false}>
-          {!d.meus_lotes?.length ? <Vazio titulo="Nenhum lote com você" /> : (
+        <Cartao titulo="Meus projetos hoje" corpo={false}>
+          {!d.meus_projetos?.length ? <Vazio titulo="Você não está em nenhuma equipe de projeto" /> : (
             <ul className="divide-y divide-borda dark:divide-slate-800">
-              {d.meus_lotes.map((l) => (
-                <li key={l.id}><Link to={`/lotes/${l.id}`} className="block px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800">
-                  <div className="flex justify-between text-sm"><b className="font-medium">{l.codigo}</b><Etiqueta>{l.etapa_atual}</Etiqueta></div>
-                  <p className="text-xs texto-sec">{l.contrato} · {fmtNumero(l.paginas_digitalizadas)} de {fmtNumero(l.paginas_estimadas)} pág.</p>
+              {d.meus_projetos.map((p) => (
+                <li key={p.id}><Link to={`/producao/lancar?projeto=${p.id}`} className="block px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <div className="flex justify-between gap-2 text-sm"><b className="font-medium">{p.cidade}/{p.uf}</b><span className="num">{fmtNumero(p.paginas_hoje)}{p.meta_diaria ? ` / ${fmtNumero(p.meta_diaria)}` : ''}</span></div>
+                  <p className="text-xs texto-sec">{p.nome} · {p.contrato} · eu: {fmtNumero(p.minhas_hoje)} pág.</p>
                 </Link></li>
               ))}
             </ul>
@@ -146,7 +146,7 @@ function PainelGestao({ d }: { d: Dados }) {
           detalhe={var_ == null ? 'Sem base no mês anterior' : `${var_ > 0 ? '+' : ''}${fmtNumero(var_)}% vs. mesmo período do mês anterior`}
           tom={var_ != null && var_ < -10 ? 'alerta' : undefined} />
         <Indicador rotulo="A faturar" valor={fmtMoeda(d.a_faturar?.valor)} icone={<FileText className="h-4 w-4" />}
-          detalhe={`${fmtNumero(d.a_faturar?.paginas)} páginas aprovadas sem nota`} aoClicar={() => nav('/medicoes')} />
+          detalhe={`${fmtNumero(d.a_faturar?.paginas)} páginas produzidas sem nota`} aoClicar={() => nav('/medicoes')} />
         {fin && <Indicador rotulo="Faturado no mês" valor={fmtMoeda(d.faturado_mes)} icone={<Banknote className="h-4 w-4" />} aoClicar={() => nav('/notas')} />}
         {d.a_receber && <Indicador rotulo="A receber" valor={fmtMoeda(d.a_receber.a_receber)} icone={<Wallet className="h-4 w-4" />}
           detalhe={n(d.a_receber.em_atraso) ? `${fmtMoeda(d.a_receber.em_atraso)} em atraso` : 'Nada em atraso'} tom={n(d.a_receber.em_atraso) ? 'critico' : 'ok'} aoClicar={() => nav('/receber')} />}
@@ -163,14 +163,21 @@ function PainelGestao({ d }: { d: Dados }) {
 
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="xl:col-span-2"><BlocoProducao d={d} /></div>
-        <Cartao titulo="Lotes em andamento por etapa">
-          <ul className="space-y-1">
-            {d.lotes_por_etapa?.map((e) => (
-              <li key={e.etapa}><button onClick={() => nav('/lotes')} className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-sm hover:bg-slate-50 dark:hover:bg-slate-800">
-                <span>{e.etapa}</span><span className="num"><b className="font-semibold">{e.n}</b> <span className="text-xs texto-sec">lote(s) · {fmtNumero(e.paginas)} pág.</span></span>
-              </button></li>
-            ))}
-          </ul>
+        <Cartao titulo="Produção por projeto hoje" acoes={<Botao variante="fantasma" tamanho="sm" onClick={() => nav('/projetos')}>Projetos</Botao>}>
+          {!d.producao_projetos?.length ? <Vazio titulo="Nenhum projeto em andamento" /> : (
+            <ul className="space-y-2">
+              {d.producao_projetos.map((p) => {
+                const pct = p.meta_diaria ? Math.min(100, (Number(p.paginas_hoje) / p.meta_diaria) * 100) : null;
+                return (
+                  <li key={p.id}><button onClick={() => nav(`/projetos/${p.id}`)} className="w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-800">
+                    <span className="flex justify-between gap-2"><span className="truncate"><b className="font-medium">{p.cidade}/{p.uf}</b> <span className="texto-sec">{p.nome}</span></span>
+                      <span className="num shrink-0">{fmtNumero(p.paginas_hoje)}{p.meta_diaria ? <span className="text-xs texto-sec"> / {fmtNumero(p.meta_diaria)}</span> : null}</span></span>
+                    {pct !== null && <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><span className={cx('block h-full', pct >= 100 ? 'bg-emerald-500' : pct >= 60 ? 'bg-indigo-500' : 'bg-orange-500')} style={{ width: `${pct}%` }} /></span>}
+                  </button></li>
+                );
+              })}
+            </ul>
+          )}
         </Cartao>
       </div>
 

@@ -6,7 +6,7 @@ import ExcelJS from 'exceljs';
 import { z } from 'zod';
 import { comContexto, ErroHttp, exigirPermissao, pode, type Usuario } from '../db.js';
 import { enviarEmail } from '../lib/email.js';
-import { marcaEmpresa, relatorioCsv, relatorioDocx, relatorioPdf, type Marca } from '../lib/exportar.js';
+import { documentoDocx, marcaEmpresa, relatorioCsv, relatorioDocx, relatorioPdf, type Marca } from '../lib/exportar.js';
 
 // ---------------------------------------------------------------- utilitários de formatação
 export const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]!));
@@ -125,14 +125,20 @@ export const DOCUMENTOS: Record<string, Montador> = {
   },
 };
 
-export async function montarDocumento(c: pg.PoolClient, chave: string, id: string, conteudo?: string) {
+export async function montarDocumento(c: pg.PoolClient, chave: string, id: string, conteudo?: string, o: { semLogoAuto?: boolean } = {}) {
   const d = DOCUMENTOS[chave];
   if (!d) throw new ErroHttp(404, 'Modelo desconhecido');
   await exigirPermissao(c, d.modulo);
   const modelo = (await c.query(`select id, nome, conteudo, versao from modelos_relatorio where chave = $1 and not arquivado`, [chave])).rows[0];
   if (!modelo) throw new ErroHttp(404, 'Modelo não cadastrado (Relatórios › Modelos)');
   const vars = { ...(await empresa(c)), data_hoje: new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }), ...(await d.vars(c, id)) };
-  return { modelo, html: preencher(conteudo ?? modelo.conteudo, vars), variaveis: Object.keys(vars) };
+  let fonte: string = conteudo ?? modelo.conteudo;
+  // modelos antigos sem {{logo_html}}: a logo da empresa entra no topo do documento
+  if (vars.logo_html && !o.semLogoAuto && !/\{\{\s*logo_html\s*\}\}/.test(fonte)) {
+    const topo = `<div style="text-align:left;margin-bottom:12px">{{logo_html}}</div>`;
+    fonte = /<body[^>]*>/i.test(fonte) ? fonte.replace(/<body[^>]*>/i, (b) => b + topo) : topo + fonte;
+  }
+  return { modelo, html: preencher(fonte, vars), variaveis: Object.keys(vars) };
 }
 
 // ---------------------------------------------------------------- catálogo de relatórios
@@ -391,11 +397,17 @@ export async function rotasRelatorios(app: FastifyInstance) {
   });
 
   // ---------------- documentos a partir dos modelos
-  app.get('/api/documentos/:chave/:id', async (req) => {
+  app.get('/api/documentos/:chave/:id', async (req, reply) => {
     const { chave, id } = req.params as { chave: string; id: string };
     return comContexto(req, async (c) => {
       const d = await montarDocumento(c, chave, id);
       await c.query(`insert into relatorios_gerados (modelo_id, relatorio, filtros) values ($1, $2, $3)`, [d.modelo.id, chave, { id }]);
+      if ((req.query as { formato?: string }).formato === 'docx') {
+        const html = /<html/i.test(d.html) ? d.html : `<!DOCTYPE html><html><body>${d.html}</body></html>`;
+        const buf = await documentoDocx(html, { titulo: d.modelo.nome, marca: await marcaEmpresa(c) });
+        return reply.header('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+          .header('content-disposition', `attachment; filename="${chave}-${new Date().toISOString().slice(0, 10)}.docx"`).send(buf);
+      }
       return { titulo: d.modelo.nome, versao: d.modelo.versao, html: d.html };
     });
   });

@@ -1,19 +1,16 @@
-// Módulos 6 e 7: Máquinas, Produção (tela rápida do operador e painel de produtividade) e Lotes (quadro por etapa).
+// Módulos 6 e 7: Máquinas e Produção (lançar por projeto + dia + máquinas, e painel de produtividade).
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, CheckCircle2, Clock, Printer, QrCode, ScanLine } from 'lucide-react';
-import QRCode from 'qrcode';
+import { Camera, MapPin, ScanLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { fmtData, fmtNumero } from '../../lib/formato';
 import { DetalheCadastro, PainelCadastro, PaginaCadastro } from '../../components/Cadastro';
-import { VisualizarHtml } from '../../components/Documento';
 import { Barras } from '../../components/Graficos';
-import { Kanban } from '../../components/Kanban';
 import { SelecaoRef } from '../../components/SelecaoRef';
 import {
-  Abas, Botao, CabecalhoPagina, Campo, Cartao, cx, Entrada, ErroCaixa, Esqueleto, Etiqueta, Indicador, useToast,
+  Abas, Botao, CabecalhoPagina, Campo, Cartao, cx, Entrada, ErroCaixa, Esqueleto, Indicador, Selecao, useToast, Vazio,
 } from '../../components/ui';
 
 // ================================================================ MÁQUINAS
@@ -65,7 +62,7 @@ export function DetalheMaquina() {
       numeros={(r) => [
         { rotulo: 'Situação', valor: <span className="text-base">{String(r.situacao ?? '—')}</span> },
         { rotulo: 'Capacidade', valor: <>{fmtNumero(r.capacidade_hora)} <span className="text-xs font-normal texto-sec">pág./h</span></> },
-        { rotulo: 'Contrato', valor: <span className="text-base">{String(r.contrato_id__rotulo ?? 'Sem contrato')}</span> },
+        { rotulo: 'Projeto', valor: <span className="text-base">{String(r.projeto_id__rotulo ?? 'Sem projeto')}</span> },
         { rotulo: 'Preventiva', valor: <span className="text-base">a cada {fmtNumero(r.preventiva_dias)} dias</span> },
       ]}
       acoes={() => <LeituraPorFoto id={id} />}
@@ -78,102 +75,169 @@ export function DetalheMaquina() {
   );
 }
 
-// ================================================================ PRODUÇÃO: tela rápida (tablet)
-interface LoteRapido {
-  lote: { id: string; codigo: string; etapa_atual: string; status: string; paginas_estimadas: number; paginas_digitalizadas: number; descricao: string;
-    contrato_numero: string; cliente: string; saldo_paginas: number; pct_consumido: number; contrato_status: string };
-  maquinas: { id: string; codigo: string; tipo: string; modelo: string; status: string }[];
-  minhas_paginas_hoje: number;
+// ================================================================ LANÇAR PRODUÇÃO: projeto (cidade) + dia + máquinas, tudo numa tela
+interface TelaLancar {
+  projetos: { id: string; codigo: string; nome: string; cidade: string; uf: string; status: string; meta_diaria: number | null; contrato: string; cliente: string; paginas_hoje: number }[];
+  projeto: { id: string; nome: string; cidade: string; uf: string; meta_diaria: number | null; saldo_paginas: number; pct_consumido: number; contrato: string } | null;
+  data?: string;
+  maquinas?: { id: string; codigo: string; tipo: string; modelo: string; status: string; capacidade_hora: number; do_projeto: boolean }[];
+  pessoas?: { id: string; nome: string; funcao: string | null }[];
+  lancados?: { id: string; maquina_id: string | null; operador_id: string; operador: string; turno: string; paginas: number; horas: number | null }[];
 }
+type Linha = { paginas: string; horas: string; operador: string };
+const hojeSp = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+const diaAntes = (d: string, n = 1) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() - n); return x.toISOString().slice(0, 10); };
 
-export function RegistrarProducao() {
+export function LancarProducao() {
   const { sessao } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const [params] = useSearchParams();
-  const [codigo, setCodigo] = useState(params.get('lote') ?? '');
-  const [buscar, setBuscar] = useState(params.get('lote') ?? '');
-  const [maquina, setMaquina] = useState<string | null>(null);
-  const [paginas, setPaginas] = useState('');
-  const [horas, setHoras] = useState('');
+  const [params, setParams] = useSearchParams();
+  const hoje = hojeSp();
+  const projeto = params.get('projeto');
+  const dia = params.get('dia') ?? hoje;
+  const [turno, setTurno] = useState<string>('');
+  const [linhas, setLinhas] = useState<Record<string, Linha>>({});
   const [enviando, setEnviando] = useState(false);
-  const [ultimo, setUltimo] = useState<{ paginas: number; lote: string; saldo: number } | null>(null);
-  const r = useQuery({ queryKey: ['producao-lote', buscar], enabled: !!buscar, retry: false,
-    queryFn: () => api.get<LoteRapido>(`/api/producao/lote${qs({ codigo: buscar })}`) });
-  useEffect(() => { if (r.data) { const m = r.data.maquinas.filter((x) => x.status === 'Ativa'); setMaquina((atual) => atual && m.some((x) => x.id === atual) ? atual : m.length === 1 ? m[0].id : null); } }, [r.data]);
+  const r = useQuery({ queryKey: ['lancar', projeto, dia], queryFn: () => api.get<TelaLancar>(`/api/producao/lancar${qs({ projeto_id: projeto, data: dia })}`) });
+  const mudar = (k: string, v: string | null) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }); };
+  useEffect(() => { setLinhas({}); }, [projeto, dia]);
+  // um único projeto: já entra nele
+  useEffect(() => { if (!projeto && r.data?.projeto) mudar('projeto', r.data.projeto.id); }, [r.data?.projeto?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function registrar() {
-    if (!r.data || !maquina) return;
-    const n = Number(paginas);
-    if (!Number.isInteger(n) || n <= 0) { toast('Informe as páginas', 'erro'); return; }
+  const eu = sessao?.usuario.id ?? '';
+  const linha = (id: string): Linha => linhas[id] ?? { paginas: '', horas: '', operador: eu };
+  const setLinha = (id: string, l: Partial<Linha>) => setLinhas((x) => ({ ...x, [id]: { ...linha(id), ...l } }));
+  const preenchidas = Object.entries(linhas).filter(([, l]) => Number(l.paginas) > 0);
+  const total = preenchidas.reduce((t, [, l]) => t + Number(l.paginas), 0);
+  const jaLancado = (r.data?.lancados ?? []).reduce((t, l) => t + Number(l.paginas), 0);
+  const meta = r.data?.projeto?.meta_diaria ?? null;
+  const porMaquina = (id: string) => (r.data?.lancados ?? []).filter((l) => l.maquina_id === id).reduce((t, l) => t + Number(l.paginas), 0);
+
+  async function lancar() {
+    if (!r.data?.projeto || !preenchidas.length) return;
     setEnviando(true);
     try {
-      const x = await api.post<{ saldo_paginas: number; contrato: string }>('/api/producao/apontar', { lote_id: r.data.lote.id, maquina_id: maquina, paginas: n, horas: horas ? Number(horas.replace(',', '.')) : null });
-      setUltimo({ paginas: n, lote: r.data.lote.codigo, saldo: x.saldo_paginas });
-      setPaginas(''); setHoras('');
-      qc.invalidateQueries({ queryKey: ['producao-lote'] });
+      const x = await api.post<{ total: number; saldo_paginas: number; contrato: string }>('/api/producao/lancar', {
+        projeto_id: r.data.projeto.id, data: dia, turno: turno || undefined,
+        linhas: preenchidas.map(([maquina_id, l]) => ({ maquina_id, paginas: Number(l.paginas), horas: l.horas ? Number(l.horas.replace(',', '.')) : null, operador_id: l.operador || null })),
+      });
+      toast(`${fmtNumero(x.total)} páginas lançadas · saldo do contrato ${x.contrato}: ${fmtNumero(x.saldo_paginas)}`);
+      setLinhas({});
+      qc.invalidateQueries({ queryKey: ['lancar'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
     } catch (e) { toast((e as Error).message, 'erro'); } finally { setEnviando(false); }
   }
 
-  const meta = sessao?.usuario.meta_diaria_paginas;
   return (
-    <div className="mx-auto max-w-3xl">
-      <CabecalhoPagina titulo="Registrar produção" caminho={[{ rotulo: 'Produção', para: '/producao' }, { rotulo: 'Registrar' }]} />
-      {r.data && (
-        <div className="mb-4 grid grid-cols-2 gap-3">
-          <Indicador rotulo="Minhas páginas hoje" valor={fmtNumero(r.data.minhas_paginas_hoje)} tom={meta && r.data.minhas_paginas_hoje >= meta ? 'ok' : undefined}
-            detalhe={meta ? `Meta: ${fmtNumero(meta)} (${Math.round((r.data.minhas_paginas_hoje / meta) * 100)}%)` : 'Sem meta definida'} />
-          {ultimo && <Indicador rotulo="Último registro" valor={`+${fmtNumero(ultimo.paginas)}`} tom="ok" icone={<CheckCircle2 className="h-4 w-4 text-emerald-600" />}
-            detalhe={`Lote ${ultimo.lote} · saldo do contrato: ${fmtNumero(ultimo.saldo)} páginas`} />}
-        </div>
-      )}
-      <div className="cartao space-y-6 p-5">
-        <Campo rotulo="1. Lote (leia o QR da etiqueta ou digite o código)">
-          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setBuscar(codigo.trim()); }}>
-            <div className="relative flex-1">
-              <QrCode className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
-              <Entrada autoFocus value={codigo} onChange={(e) => setCodigo(e.target.value)} placeholder="LOT-2026-0001" className="h-14 pl-11 text-lg" />
-            </div>
-            <Botao tamanho="lg" type="submit">Abrir</Botao>
-          </form>
-        </Campo>
-        {r.error && <ErroCaixa erro={r.error} />}
-        {r.isFetching && <Esqueleto linhas={3} colunas={2} />}
-        {r.data && (
-          <>
-            <div className="rounded-lg bg-slate-50 p-4 dark:bg-slate-800/60">
-              <div className="flex flex-wrap items-center gap-2"><b className="text-lg">{r.data.lote.codigo}</b><Etiqueta>{r.data.lote.etapa_atual}</Etiqueta></div>
-              <p className="text-sm texto-sec">{r.data.lote.cliente} · contrato {r.data.lote.contrato_numero}{r.data.lote.descricao ? ` · ${r.data.lote.descricao}` : ''}</p>
-              <p className="mt-1 text-sm">Digitalizadas: <b className="num">{fmtNumero(r.data.lote.paginas_digitalizadas)}</b> de ~{fmtNumero(r.data.lote.paginas_estimadas)} ·
-                Saldo do contrato: <b className={cx('num', r.data.lote.saldo_paginas < 0 && 'text-red-600')}>{fmtNumero(r.data.lote.saldo_paginas)}</b></p>
-            </div>
-            <Campo rotulo="2. Máquina">
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {r.data.maquinas.map((m) => (
-                  <button key={m.id} type="button" disabled={m.status !== 'Ativa'} onClick={() => setMaquina(m.id)}
-                    className={cx('rounded-lg border-2 p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                      maquina === m.id ? 'border-primaria bg-primaria-suave dark:bg-blue-950' : 'border-borda hover:border-slate-400 dark:border-slate-700')}>
-                    <b className="block">{m.codigo}</b>
-                    <span className="block text-xs texto-sec">{m.status === 'Ativa' ? `${m.tipo} · ${m.modelo}` : 'Em manutenção'}</span>
+    <div className="mx-auto max-w-4xl pb-4">
+      <CabecalhoPagina titulo="Lançar produção" caminho={[{ rotulo: 'Operação' }, { rotulo: 'Produção', para: '/producao' }, { rotulo: 'Lançar' }]} />
+      {r.error ? <ErroCaixa erro={r.error} /> : !r.data ? <Esqueleto linhas={6} colunas={3} /> : (
+        <div className="space-y-4">
+          {/* 1. projeto (cidade) */}
+          <section className="cartao p-4">
+            <h2 className="mb-3 text-sm font-semibold texto-sec">1 · Projeto (cidade)</h2>
+            {!r.data.projetos.length ? <Vazio titulo="Nenhum projeto em andamento" texto="Cadastre um projeto no contrato para lançar produção." /> : (
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {r.data.projetos.map((p) => (
+                  <button key={p.id} type="button" onClick={() => mudar('projeto', p.id)}
+                    className={cx('rounded-xl border-2 p-3 text-left transition-all',
+                      projeto === p.id ? 'border-indigo-500 bg-gradient-to-br from-indigo-50 to-violet-50 shadow-sm dark:from-indigo-950 dark:to-violet-950' : 'border-borda hover:border-indigo-300 dark:border-slate-700')}>
+                    <span className="flex items-center gap-1.5 font-semibold"><MapPin className="h-4 w-4 text-indigo-500" />{p.cidade}/{p.uf}</span>
+                    <span className="block truncate text-sm">{p.nome}</span>
+                    <span className="block truncate text-xs texto-sec">{p.cliente} · {p.contrato}</span>
                   </button>
                 ))}
               </div>
-            </Campo>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Campo rotulo="3. Páginas digitalizadas" obrigatorio>
-                <Entrada inputMode="numeric" value={paginas} onChange={(e) => setPaginas(e.target.value.replace(/\D/g, ''))} className="h-14 text-right text-2xl num" placeholder="0" />
-              </Campo>
-              <Campo rotulo="Horas trabalhadas (opcional)">
-                <Entrada inputMode="decimal" value={horas} onChange={(e) => setHoras(e.target.value.replace(/[^\d,.]/g, ''))} className="h-14 text-right text-2xl num" placeholder="0" />
-              </Campo>
-            </div>
-            <Botao tamanho="lg" className="w-full" carregando={enviando} disabled={!maquina || !paginas} onClick={registrar} icone={<ScanLine className="h-5 w-5" />}>
-              Registrar produção
+            )}
+          </section>
+
+          {r.data.projeto && (
+            <>
+              {/* 2. dia e turno */}
+              <section className="cartao flex flex-wrap items-end gap-3 p-4">
+                <h2 className="w-full text-sm font-semibold texto-sec">2 · Dia</h2>
+                <div className="inline-flex rounded-lg border border-borda p-0.5 dark:border-slate-700">
+                  {[[hoje, 'Hoje'], [diaAntes(hoje), 'Ontem']].map(([d, t]) => (
+                    <button key={t} type="button" onClick={() => mudar('dia', d === hoje ? null : d)}
+                      className={cx('rounded-md px-4 py-1.5 text-sm font-medium', dia === d ? 'bg-indigo-600 text-white' : 'texto-sec')}>{t}</button>
+                  ))}
+                </div>
+                <Entrada type="date" max={hoje} value={dia} onChange={(e) => e.target.value && mudar('dia', e.target.value)} className="w-44" aria-label="Outro dia" />
+                <div className="inline-flex rounded-lg border border-borda p-0.5 dark:border-slate-700">
+                  {['', 'Manhã', 'Tarde', 'Noite'].map((t) => (
+                    <button key={t || 'auto'} type="button" onClick={() => setTurno(t)}
+                      className={cx('rounded-md px-3 py-1.5 text-sm', turno === t ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : 'texto-sec')}>{t || 'Turno automático'}</button>
+                  ))}
+                </div>
+              </section>
+
+              {/* 3. máquinas */}
+              <section className="cartao p-4">
+                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-semibold texto-sec">3 · Páginas por máquina</h2>
+                  <span className="text-xs texto-sec">Já lançado em {fmtData(dia)}: <b className="num">{fmtNumero(jaLancado)}</b>{meta ? ` de ${fmtNumero(meta)} (meta)` : ''}</span>
+                </div>
+                {meta ? (
+                  <div className="mb-4 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div className="h-full bg-gradient-to-r from-emerald-500 to-teal-500" style={{ width: `${Math.min(100, ((jaLancado + total) / meta) * 100)}%` }} />
+                  </div>
+                ) : null}
+                {!r.data.maquinas?.length ? <Vazio titulo="Nenhuma máquina neste projeto" texto="Em Máquinas, escolha o projeto onde cada máquina está." /> : (
+                  <ul className="divide-y divide-borda dark:divide-slate-800">
+                    {r.data.maquinas.map((m) => {
+                      const l = linha(m.id);
+                      const parada = m.status !== 'Ativa';
+                      return (
+                        <li key={m.id} className={cx('grid items-center gap-2 py-3 sm:grid-cols-[1fr_9rem_6rem_12rem]', parada && 'opacity-50')}>
+                          <div>
+                            <b>{m.codigo}</b> <span className="text-sm texto-sec">{m.modelo}</span>
+                            <span className="block text-xs texto-sec">{parada ? 'Em manutenção' : `${m.tipo}${porMaquina(m.id) ? ` · já lançado: ${fmtNumero(porMaquina(m.id))}` : ''}`}</span>
+                          </div>
+                          <Entrada inputMode="numeric" disabled={parada} aria-label={`Páginas ${m.codigo}`} placeholder="Páginas" value={l.paginas}
+                            onChange={(e) => setLinha(m.id, { paginas: e.target.value.replace(/\D/g, '') })} className="h-11 text-right text-lg num" />
+                          <Entrada inputMode="decimal" disabled={parada} aria-label={`Horas ${m.codigo}`} placeholder="Horas" value={l.horas}
+                            onChange={(e) => setLinha(m.id, { horas: e.target.value.replace(/[^\d,.]/g, '') })} className="h-11 text-right num" />
+                          <Selecao disabled={parada} aria-label={`Operador ${m.codigo}`} value={l.operador} onChange={(e) => setLinha(m.id, { operador: e.target.value })} className="h-11">
+                            {r.data!.pessoas?.map((p) => <option key={p.id} value={p.id}>{p.nome}{p.funcao ? ` · ${p.funcao}` : ''}</option>)}
+                          </Selecao>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+
+              {!!r.data.lancados?.length && (
+                <details className="cartao p-4 text-sm">
+                  <summary className="cursor-pointer font-medium">Lançamentos de {fmtData(dia)} ({r.data.lancados.length})</summary>
+                  <ul className="mt-2 space-y-1">
+                    {r.data.lancados.map((l) => (
+                      <li key={l.id} className="flex justify-between gap-2 texto-sec">
+                        <span>{r.data!.maquinas?.find((m) => m.id === l.maquina_id)?.codigo ?? '—'} · {l.operador} · {l.turno}</span>
+                        <b className="num text-slate-800 dark:text-slate-100">{fmtNumero(l.paginas)}</b>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {r.data?.projeto && (
+        <div className="sticky bottom-3 z-30 mt-4 rounded-xl border border-borda bg-white/95 shadow-lg backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <span className="text-sm">
+              <b className="block">{r.data.projeto.nome} — {r.data.projeto.cidade}/{r.data.projeto.uf}</b>
+              <span className="texto-sec">{fmtData(dia)} · saldo do contrato {r.data.projeto.contrato}: <span className={cx('num', r.data.projeto.saldo_paginas < 0 && 'text-red-600')}>{fmtNumero(r.data.projeto.saldo_paginas)}</span></span>
+            </span>
+            <Botao tamanho="lg" carregando={enviando} disabled={!total} onClick={lancar} icone={<ScanLine className="h-5 w-5" />}>
+              {total ? `Lançar ${fmtNumero(total)} páginas` : 'Informe as páginas'}
             </Botao>
-          </>
-        )}
-      </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -182,41 +246,48 @@ export function RegistrarProducao() {
 interface Painel {
   totais: { paginas: number; horas: number; operadores: number; pph: number | null };
   por_dia: { dia: string; paginas: number }[];
-  operadores: { id: string; nome: string; paginas: number; pph: number | null; dias: number; meta: number | null; media_dia: number | null }[];
+  operadores: { id: string; nome: string; funcao: string | null; paginas: number; pph: number | null; dias: number; meta: number | null; media_dia: number | null }[];
   maquinas: { id: string; codigo: string; capacidade_hora: number | null; paginas: number; pph: number | null }[];
-  qualidade: { aprovadas: number; reprovadas: number; indice: number | null; retrabalho_pct: number | null };
+  projetos: { id: string; nome: string; cidade: string; uf: string; meta_diaria: number | null; paginas: number; media_dia: number | null }[];
 }
 
 function PainelProducao() {
-  const hoje = new Date().toISOString().slice(0, 10);
-  const [de, setDe] = useState(new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10));
+  const hoje = hojeSp();
+  const [de, setDe] = useState(diaAntes(hoje, 29));
   const [ate, setAte] = useState(hoje);
-  const [contrato, setContrato] = useState<string | null>(null);
+  const [projeto, setProjeto] = useState<string | null>(null);
   const nav = useNavigate();
-  const r = useQuery({ queryKey: ['painel-producao', de, ate, contrato], queryFn: () => api.get<Painel>(`/api/producao/painel${qs({ de, ate, contrato_id: contrato })}`) });
+  const r = useQuery({ queryKey: ['painel-producao', de, ate, projeto], queryFn: () => api.get<Painel>(`/api/producao/painel${qs({ de, ate, projeto_id: projeto })}`) });
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
         <Campo rotulo="De"><Entrada type="date" value={de} onChange={(e) => setDe(e.target.value)} /></Campo>
         <Campo rotulo="Até"><Entrada type="date" value={ate} onChange={(e) => setAte(e.target.value)} /></Campo>
-        <Campo rotulo="Contrato" className="w-72"><SelecaoRef recurso="contratos" valor={contrato} onChange={setContrato} placeholder="Todos" /></Campo>
+        <Campo rotulo="Projeto (cidade)" className="w-72"><SelecaoRef recurso="projetos" valor={projeto} onChange={setProjeto} placeholder="Todos" /></Campo>
       </div>
       {r.error ? <ErroCaixa erro={r.error} /> : !r.data ? <Esqueleto linhas={6} colunas={4} /> : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Indicador rotulo="Páginas no período" valor={fmtNumero(r.data.totais.paginas)} />
             <Indicador rotulo="Páginas por hora" valor={fmtNumero(r.data.totais.pph)} detalhe={`${fmtNumero(Math.round(Number(r.data.totais.horas)))} h registradas`} />
-            <Indicador rotulo="Índice de qualidade" valor={r.data.qualidade.indice == null ? '—' : `${fmtNumero(r.data.qualidade.indice)}%`}
-              tom={r.data.qualidade.indice != null && r.data.qualidade.indice < 95 ? 'alerta' : 'ok'} detalhe={`Retrabalho: ${r.data.qualidade.retrabalho_pct ?? 0}%`} />
+            <Indicador rotulo="Projetos produzindo" valor={fmtNumero(r.data.projetos.length)} />
             <Indicador rotulo="Operadores ativos" valor={fmtNumero(r.data.totais.operadores)} />
           </div>
-          <Cartao titulo="Páginas digitalizadas por dia">
+          <Cartao titulo="Páginas por dia">
             <Barras unidade="páginas" dados={r.data.por_dia.map((d) => ({ rotulo: d.dia.slice(8, 10), detalhe: fmtData(d.dia.slice(0, 10)), valor: Number(d.paginas) }))} />
           </Cartao>
+          {!projeto && (
+            <Cartao titulo="Por projeto (cidade)" corpo={false}>
+              <TabelaSimples cabecalho={['Projeto', 'Cidade', 'Páginas', 'Média/dia', 'Meta/dia']}
+                aoClicar={(i) => nav(`/projetos/${r.data!.projetos[i].id}`)} direita={[2, 3, 4]}
+                linhas={r.data.projetos.map((p) => [p.nome, `${p.cidade}/${p.uf}`, fmtNumero(p.paginas),
+                  <span key="m" className={cx(p.meta_diaria && Number(p.media_dia) < p.meta_diaria && 'text-orange-600')}>{fmtNumero(p.media_dia)}</span>, fmtNumero(p.meta_diaria)])} />
+            </Cartao>
+          )}
           <div className="grid gap-4 lg:grid-cols-2">
-            <Cartao titulo="Por operador" corpo={false}>
-              <TabelaSimples cabecalho={['Operador', 'Páginas', 'Média/dia', 'Meta', 'Pág./h']}
-                linhas={r.data.operadores.map((o) => [o.nome, fmtNumero(o.paginas),
+            <Cartao titulo="Por pessoa" corpo={false}>
+              <TabelaSimples cabecalho={['Nome', 'Páginas', 'Média/dia', 'Meta', 'Pág./h']}
+                linhas={r.data.operadores.map((o) => [<span key="n">{o.nome}{o.funcao && <span className="block text-xs texto-sec">{o.funcao}</span>}</span>, fmtNumero(o.paginas),
                   <span key="m" className={cx(o.meta && Number(o.media_dia) < o.meta && 'text-orange-600')}>{fmtNumero(o.media_dia)}</span>, fmtNumero(o.meta), fmtNumero(o.pph)])} />
             </Cartao>
             <Cartao titulo="Por máquina" corpo={false}>
@@ -261,156 +332,14 @@ export function PaginaProducao() {
   return (
     <>
       <CabecalhoPagina titulo="Produção" caminho={[{ rotulo: 'Operação' }, { rotulo: 'Produção' }]}
-        acoes={pode('producao', 'criar') && <Botao icone={<ScanLine className="h-4 w-4" />} onClick={() => nav('/producao/registrar')}>Registrar produção</Botao>} />
+        acoes={pode('producao', 'criar') && <Botao icone={<ScanLine className="h-4 w-4" />} onClick={() => nav('/producao/lancar')}>Lançar produção</Botao>} />
       <div className="mb-4">
         <Abas ativa={aba} onChange={ir} abas={[
-          { id: 'painel', rotulo: 'Painel' }, { id: 'apontamentos', rotulo: 'Apontamentos' }, { id: 'recebimentos', rotulo: 'Recebimentos' },
-          { id: 'qualidade', rotulo: 'Qualidade' }, { id: 'ocorrencias', rotulo: 'Ocorrências' }, { id: 'metas', rotulo: 'Metas' },
+          { id: 'painel', rotulo: 'Painel' }, { id: 'apontamentos', rotulo: 'Lançamentos' }, { id: 'ocorrencias', rotulo: 'Ocorrências' }, { id: 'metas', rotulo: 'Metas' },
         ]} />
       </div>
       {aba === 'painel' ? <PainelProducao />
-        : <PaginaCadastro key={aba} recurso={aba} titulo="" />}
-    </>
-  );
-}
-
-// ================================================================ LOTES
-const ETAPAS = ['Recebido', 'Preparação', 'Digitalização', 'Indexação', 'Qualidade', 'Entrega', 'Devolvido'];
-interface CartaoLote { id: string; codigo: string; etapa_atual: string; paginas_estimadas: number; paginas_digitalizadas: number; paginas_aprovadas: number;
-  dias_etapa: number; contrato: string; cliente: string; responsavel: string | null; atrasado: boolean; descricao: string | null }
-
-async function htmlEtiquetas(lotes: { id: string; codigo: string; contrato: string; cliente: string; descricao: string | null; protocolo?: string | null }[]) {
-  const itens = await Promise.all(lotes.map(async (l) => {
-    const qr = await QRCode.toDataURL(l.codigo, { margin: 1, width: 180 });
-    const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-    return `<div class="et"><img src="${qr}"/><div><b>${esc(l.codigo)}</b><br/>${esc(l.cliente)}<br/>Contrato ${esc(l.contrato)}${l.descricao ? `<br/><small>${esc(l.descricao)}</small>` : ''}${l.protocolo ? `<br/><small>Protocolo ${esc(l.protocolo)}</small>` : ''}</div></div>`;
-  }));
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
-    body{font-family:Arial,sans-serif;margin:8mm} .et{display:inline-flex;gap:8px;align-items:center;width:88mm;height:34mm;border:1px dashed #999;padding:3mm;margin:1mm;box-sizing:border-box;font-size:11px;vertical-align:top;page-break-inside:avoid}
-    .et img{width:28mm;height:28mm} b{font-size:14px}</style></head><body>${itens.join('')}</body></html>`;
-}
-
-export function BotaoEtiquetas({ ids, recebimento, rotulo = 'Etiquetas QR' }: { ids?: string[]; recebimento?: string; rotulo?: string }) {
-  const [html, setHtml] = useState<string | null>(null);
-  const toast = useToast();
-  async function abrir() {
-    try {
-      const l = await api.get<Parameters<typeof htmlEtiquetas>[0]>(`/api/lotes/etiquetas${qs({ ids: ids?.join(','), recebimento_id: recebimento })}`);
-      if (!l.length) { toast('Nenhum lote para imprimir', 'info'); return; }
-      setHtml(await htmlEtiquetas(l));
-    } catch (e) { toast((e as Error).message, 'erro'); }
-  }
-  return (
-    <>
-      <Botao variante="secundario" icone={<Printer className="h-4 w-4" />} onClick={abrir}>{rotulo}</Botao>
-      <VisualizarHtml titulo="Etiquetas dos lotes" html={html ?? undefined} aberto={!!html} aoFechar={() => setHtml(null)} />
-    </>
-  );
-}
-
-export function PaginaLotes() {
-  const nav = useNavigate();
-  const toast = useToast();
-  const qc = useQueryClient();
-  const { pode } = useAuth();
-  const [params, setParams] = useSearchParams();
-  const modo = params.get('modo') ?? 'quadro';
-  const [contrato, setContrato] = useState<string | null>(null);
-  const [busca, setBusca] = useState('');
-  const [novo, setNovo] = useState(false);
-  const r = useQuery({ queryKey: ['lotes-kanban', contrato, busca], enabled: modo === 'quadro',
-    queryFn: () => api.get<CartaoLote[]>(`/api/lotes/kanban${qs({ contrato_id: contrato, q: busca })}`) });
-
-  async function mover(l: CartaoLote, etapa: string) {
-    if (l.etapa_atual === etapa) return;
-    qc.setQueryData<CartaoLote[]>(['lotes-kanban', contrato, busca], (xs) => xs?.map((x) => (x.id === l.id ? { ...x, etapa_atual: etapa, dias_etapa: 0, atrasado: false } : x)));
-    try { await api.post(`/api/lotes/${l.id}/etapa`, { etapa }); toast(`${l.codigo} → ${etapa}`); } catch (e) { toast((e as Error).message, 'erro'); }
-    r.refetch();
-  }
-
-  return (
-    <>
-      <CabecalhoPagina titulo="Lotes" caminho={[{ rotulo: 'Operação' }, { rotulo: 'Lotes' }]}
-        acoes={<>
-          <div className="inline-flex rounded-lg border border-borda p-0.5 dark:border-slate-700">
-            {[['quadro', 'Quadro'], ['lista', 'Lista']].map(([k, v]) => (
-              <button key={k} onClick={() => setParams(new URLSearchParams({ modo: k }), { replace: true })}
-                className={cx('rounded-md px-3 py-1 text-sm', modo === k ? 'bg-primaria text-white' : 'texto-sec')}>{v}</button>
-            ))}
-          </div>
-          {pode('lotes', 'criar') && <Botao onClick={() => setNovo(true)}>Novo lote</Botao>}
-        </>} />
-      {modo === 'lista' ? <PaginaCadastro recurso="lotes" titulo="" semNovo /> : (
-        <>
-          <div className="mb-3 flex flex-wrap gap-3">
-            <Entrada className="max-w-xs" placeholder="Buscar lote ou contrato" value={busca} onChange={(e) => setBusca(e.target.value)} />
-            <div className="w-72"><SelecaoRef recurso="contratos" valor={contrato} onChange={setContrato} placeholder="Todos os contratos" /></div>
-          </div>
-          {r.error ? <ErroCaixa erro={r.error} /> : !r.data ? <Esqueleto linhas={6} colunas={5} /> : (
-            <Kanban<CartaoLote> largura="w-64"
-              colunas={ETAPAS.map((e) => {
-                const cs = r.data!.filter((l) => l.etapa_atual === e);
-                return { id: e, titulo: e, resumo: `${fmtNumero(cs.reduce((s, l) => s + Number(l.paginas_estimadas ?? 0), 0))} pág.`, cartoes: cs };
-              })}
-              aoMover={pode('lotes', 'editar') || pode('producao', 'criar') ? (l, e) => mover(l, e) : undefined}
-              aoClicar={(l) => nav(`/lotes/${l.id}`)}
-              cartao={(l) => (
-                <>
-                  <div className="flex items-center justify-between gap-2"><b>{l.codigo}</b>
-                    <span className={cx('inline-flex items-center gap-1 text-xs', l.atrasado ? 'font-medium text-orange-600' : 'texto-sec')}><Clock className="h-3 w-3" />{l.dias_etapa}d</span>
-                  </div>
-                  <p className="truncate text-xs texto-sec">{l.cliente} · {l.contrato}</p>
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                    <div className="h-full bg-primaria" style={{ width: `${Math.min(100, (Number(l.paginas_digitalizadas) / Math.max(1, Number(l.paginas_estimadas))) * 100)}%` }} />
-                  </div>
-                  <p className="mt-1 text-xs texto-sec num">{fmtNumero(l.paginas_digitalizadas)} / {fmtNumero(l.paginas_estimadas)} pág.{l.responsavel ? ` · ${l.responsavel}` : ''}</p>
-                </>
-              )} />
-          )}
-        </>
-      )}
-      <PainelCadastro recurso="lotes" aberto={novo} aoFechar={() => setNovo(false)} aoSalvar={(l) => nav(`/lotes/${l.id}`)} />
-    </>
-  );
-}
-
-function HistoricoEtapas({ id }: { id: string }) {
-  const r = useQuery({ queryKey: ['etapas', id], queryFn: () => api.get<{ etapa: string; inicio: string; fim: string | null; responsavel: string | null }[]>(`/api/lotes/${id}/etapas`) });
-  if (!r.data) return <Esqueleto linhas={4} colunas={3} />;
-  return (
-    <TabelaSimples cabecalho={['Etapa', 'Início', 'Fim', 'Duração', 'Responsável']} direita={[3]}
-      linhas={r.data.map((e) => {
-        const dias = Math.round(((e.fim ? new Date(e.fim).getTime() : Date.now()) - new Date(e.inicio).getTime()) / 864e5);
-        return [<Etiqueta key="e">{e.etapa}</Etiqueta>, new Date(e.inicio).toLocaleString('pt-BR'), e.fim ? new Date(e.fim).toLocaleString('pt-BR') : 'em andamento', `${dias} dia(s)`, e.responsavel ?? '—'];
-      })} />
-  );
-}
-
-export function DetalheLote() {
-  const { id } = useParams() as { id: string };
-  const nav = useNavigate();
-  const { pode } = useAuth();
-  const [qualidade, setQualidade] = useState(false);
-  return (
-    <>
-      <DetalheCadastro recurso="lotes" tabela="lotes" abaInicial="etapas"
-        titulo={(r) => `Lote ${r.codigo}`}
-        codigo={(r) => String(r.contrato_id__rotulo ?? '')}
-        status={(r) => <><Etiqueta>{String(r.etapa_atual)}</Etiqueta> <Etiqueta>{String(r.status)}</Etiqueta></>}
-        numeros={(r) => [
-          { rotulo: 'Estimadas', valor: fmtNumero(r.paginas_estimadas) },
-          { rotulo: 'Digitalizadas', valor: fmtNumero(r.paginas_digitalizadas) },
-          { rotulo: 'Aprovadas no CQ', valor: fmtNumero(r.paginas_aprovadas) },
-          { rotulo: 'Reprovadas', valor: fmtNumero(r.paginas_reprovadas) },
-        ]}
-        acoes={(r) => <>
-          {pode('producao', 'criar') && r.status === 'Em andamento' && <Botao icone={<ScanLine className="h-4 w-4" />} onClick={() => nav(`/producao/registrar?lote=${r.codigo}`)}>Registrar produção</Botao>}
-          {pode('producao', 'criar') && <Botao variante="secundario" onClick={() => setQualidade(true)}>Controle de qualidade</Botao>}
-          <BotaoEtiquetas ids={[id]} rotulo="Etiqueta" />
-        </>}
-        abas={[{ id: 'etapas', rotulo: 'Etapas', conteudo: () => <HistoricoEtapas id={id} /> }]}
-        filhos={[{ recurso: 'apontamentos', rotulo: 'Apontamentos' }, { recurso: 'qualidade', rotulo: 'Controle de qualidade' }]} />
-      <PainelCadastro recurso="qualidade" aberto={qualidade} aoFechar={() => setQualidade(false)} inicial={{ lote_id: id, data: new Date().toISOString().slice(0, 10) }} fixos={['lote_id']} />
+        : <PaginaCadastro key={aba} recurso={aba} titulo="" semNovo={aba === 'apontamentos'} />}
     </>
   );
 }

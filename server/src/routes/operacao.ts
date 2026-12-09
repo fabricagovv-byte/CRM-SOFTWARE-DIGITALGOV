@@ -2,6 +2,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { comContexto, emSequencia, ErroHttp, exigirPermissao, pode, semContexto } from '../db.js';
+import { definicoesExtras } from '../lib/camposExtras.js';
 import { ehUuid, inserir, lerRegistro, recurso } from '../lib/recurso.js';
 
 const soDigitos = (s: string) => s.replace(/\D/g, '');
@@ -225,6 +226,13 @@ export async function rotasOperacao(app: FastifyInstance) {
   });
 
   // ---------------------------------------------------------------- projetos: quadro, status, produção e painel público
+  // campos extras definidos pelo ADM (para montar os formulários de contrato e projeto)
+  app.get('/api/campos-extras/:tabela', async (req) => {
+    const { tabela } = req.params as { tabela: string };
+    if (tabela !== 'contratos' && tabela !== 'projetos') throw new ErroHttp(404, 'Cadastro sem campos extras');
+    return comContexto(req, (c) => definicoesExtras(c, tabela));
+  });
+
   app.get('/api/projetos/quadro', async (req) => {
     const { contrato_id, q } = req.query as { contrato_id?: string; q?: string };
     return comContexto(req, async (c) => {

@@ -4,6 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { PaginaCadastro } from '../../components/Cadastro';
+import { EnviarImagem } from '../../components/Imagem';
 import { api } from '../../lib/api';
 import { fmtDataHora } from '../../lib/formato';
 import { Lista } from '../../components/Lista';
@@ -17,9 +19,9 @@ interface Config {
   valor: unknown; sensivel: boolean; preenchido: boolean; atualizado_em: string;
 }
 
-const GRUPOS = ['Empresa', 'Segurança', 'LGPD', 'Avisos', 'Simulador', 'Integrações'];
+const GRUPOS = ['Empresa', 'Documentos', 'Segurança', 'LGPD', 'Avisos', 'Simulador', 'Integrações'];
 const SECOES = [...GRUPOS.map((g) => ({ id: g.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''), rotulo: g })),
-  { id: 'numeracao', rotulo: 'Numeração dos códigos' }, { id: 'feriados', rotulo: 'Feriados' }];
+  { id: 'campos', rotulo: 'Campos extras (contratos e projetos)' }, { id: 'numeracao', rotulo: 'Numeração dos códigos' }, { id: 'feriados', rotulo: 'Feriados' }];
 
 const paraTexto = (c: Config) => {
   if (c.tipo === 'lista_numeros') return Array.isArray(c.valor) ? (c.valor as number[]).join(', ') : '';
@@ -51,7 +53,12 @@ export function Configuracoes() {
           </ul>
         </nav>
         <div className="min-w-0">
-          {atual.id === 'numeracao' ? <Numeracao /> : atual.id === 'feriados' ? <Feriados /> : <GrupoConfig grupo={atual.rotulo} />}
+          {atual.id === 'campos' ? (
+            <div className="space-y-3">
+              <p className="cartao p-4 text-sm texto-sec">Crie campos próprios da sua empresa para os contratos e projetos (ex.: número do processo, gestor do órgão, tipo de acervo). Eles aparecem no formulário e no detalhe, e entram na validação quando forem obrigatórios.</p>
+              <PaginaCadastro recurso="campos_extras" titulo="" />
+            </div>
+          ) : atual.id === 'numeracao' ? <Numeracao /> : atual.id === 'feriados' ? <Feriados /> : <GrupoConfig grupo={atual.rotulo} />}
         </div>
       </div>
     </>
@@ -95,11 +102,12 @@ function GrupoConfig({ grupo }: { grupo: string }) {
       <div className="grid gap-x-6 gap-y-5 md:grid-cols-2">
         {itens.map((c) => {
           const v = valores[c.chave];
-          const largo = c.tipo === 'texto_longo';
+          const largo = c.tipo === 'texto_longo' || c.tipo === 'imagem';
           return (
             <Campo key={c.chave} rotulo={c.rotulo} className={largo ? 'md:col-span-2' : undefined}
               ajuda={c.descricao ?? (c.tipo === 'lista_numeros' ? 'Números separados por vírgula' : c.sensivel ? (c.preenchido ? 'Preenchido. Digite para substituir.' : 'Não preenchido') : undefined)}>
-              {c.tipo === 'booleano' ? <Interruptor ligado={Boolean(v)} onChange={(x) => setValores({ ...valores, [c.chave]: x })} />
+              {c.tipo === 'imagem' ? <EnviarImagem valor={String(v ?? '') || null} onChange={(x) => setValores({ ...valores, [c.chave]: x ?? '' })} maxBytes={2_000_000} largo={c.chave.startsWith('documentos.')} alturaPrevia={c.chave.startsWith('documentos.') ? 'h-24' : 'h-16'} />
+                : c.tipo === 'booleano' ? <Interruptor ligado={Boolean(v)} onChange={(x) => setValores({ ...valores, [c.chave]: x })} />
                 : c.tipo === 'texto_longo' ? <AreaTexto rows={5} value={String(v ?? '')} onChange={(e) => setValores({ ...valores, [c.chave]: e.target.value })} />
                 : c.tipo === 'opcao' ? (
                   <Selecao value={String(v ?? '')} onChange={(e) => setValores({ ...valores, [c.chave]: e.target.value })}>

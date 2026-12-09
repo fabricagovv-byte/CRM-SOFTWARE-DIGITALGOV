@@ -6,6 +6,8 @@ import { api } from '../../lib/api';
 import { useAuth, type Perfil } from '../../lib/auth';
 import { fmtDataHora, fmtNumero, NOMES_ACAO, tempoRelativo } from '../../lib/formato';
 import { Lista } from '../../components/Lista';
+import { PaginaCadastro } from '../../components/Cadastro';
+import { RotuloRef, SelecaoRef } from '../../components/SelecaoRef';
 import { Anexos, CabecalhoDetalhe, Comentarios, LinhaDoTempo } from '../../components/Detalhe';
 import {
   Abas, Botao, CabecalhoPagina, Campo, Cartao, Entrada, ErroCaixa, Esqueleto, Etiqueta, Modal, Painel,
@@ -20,7 +22,7 @@ export const PERFIS: { valor: Perfil; rotulo: string; descricao: string }[] = [
 ];
 
 interface Usuario {
-  id: string; nome: string; email: string; perfil: Perfil; meta_diaria_paginas: number | null; ativo: boolean;
+  id: string; nome: string; email: string; perfil: Perfil; meta_diaria_paginas: number | null; ativo: boolean; funcao_id: string | null; telefone: string | null;
   dois_fatores: boolean; ultimo_acesso: string | null; tentativas_falhas: number; bloqueado_ate: string | null;
   deve_trocar_senha: boolean; senha_alterada_em: string | null; termo_versao_aceita: string | null; termo_aceito_em: string | null;
   criado_em: string; atualizado_em: string; arquivado: boolean; criado_por_nome: string | null;
@@ -54,8 +56,8 @@ function LinkGerado({ link, aoFechar, titulo }: { link: string | null; aoFechar:
 }
 
 // ------------------------------------------------------------------ Formulário (painel lateral)
-interface DadosForm { nome: string; email: string; perfil: Perfil | ''; meta_diaria_paginas: string }
-const VAZIO: DadosForm = { nome: '', email: '', perfil: '', meta_diaria_paginas: '' };
+interface DadosForm { nome: string; email: string; perfil: Perfil | ''; meta_diaria_paginas: string; funcao_id: string; telefone: string }
+const VAZIO: DadosForm = { nome: '', email: '', perfil: '', meta_diaria_paginas: '', funcao_id: '', telefone: '' };
 
 export function FormUsuario({ aberto, usuario, aoFechar, aoSalvar }: {
   aberto: boolean; usuario?: Usuario | null; aoFechar: () => void; aoSalvar: (id: string, link?: string, novo?: boolean) => void;
@@ -68,7 +70,7 @@ export function FormUsuario({ aberto, usuario, aoFechar, aoSalvar }: {
   const [salvando, setSalvando] = useState<false | 'salvar' | 'novo'>(false);
   useEffect(() => {
     if (!aberto) return;
-    const v = usuario ? { nome: usuario.nome, email: usuario.email, perfil: usuario.perfil, meta_diaria_paginas: usuario.meta_diaria_paginas?.toString() ?? '' } : VAZIO;
+    const v = usuario ? { nome: usuario.nome, email: usuario.email, perfil: usuario.perfil, meta_diaria_paginas: usuario.meta_diaria_paginas?.toString() ?? '', funcao_id: usuario.funcao_id ?? '', telefone: usuario.telefone ?? '' } : VAZIO;
     setD(v); setInicial(v); setErros({});
   }, [aberto, usuario]);
   const sujo = JSON.stringify(d) !== JSON.stringify(inicial);
@@ -107,7 +109,7 @@ export function FormUsuario({ aberto, usuario, aoFechar, aoSalvar }: {
     if (Object.keys(er).length) return;
     setSalvando(eNovo ? 'novo' : 'salvar');
     try {
-      const corpo = { nome: d.nome, email: d.email, perfil: d.perfil, meta_diaria_paginas: d.meta_diaria_paginas === '' ? null : Number(d.meta_diaria_paginas) };
+      const corpo = { nome: d.nome, email: d.email, perfil: d.perfil, meta_diaria_paginas: d.meta_diaria_paginas === '' ? null : Number(d.meta_diaria_paginas), funcao_id: d.funcao_id || null, telefone: d.telefone || null };
       if (usuario) {
         await api.put(`/api/usuarios/${usuario.id}`, corpo);
         toast('Usuário atualizado');
@@ -138,6 +140,14 @@ export function FormUsuario({ aberto, usuario, aoFechar, aoSalvar }: {
           <Campo rotulo="E-mail" obrigatorio erro={erros.email}>
             <Entrada type="email" value={d.email} onChange={(e) => mudar('email', e.target.value)} erro={!!erros.email} />
           </Campo>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Campo rotulo="Função na empresa" ajuda="Ex.: Operador de scanner, Supervisor. Cadastre em Usuários › Funções.">
+              <SelecaoRef recurso="funcoes" valor={d.funcao_id || null} onChange={(v) => mudar('funcao_id', v ?? '')} placeholder="Escolha a função" />
+            </Campo>
+            <Campo rotulo="Telefone / WhatsApp">
+              <Entrada type="tel" value={d.telefone} maxLength={30} onChange={(e) => mudar('telefone', e.target.value)} />
+            </Campo>
+          </div>
         </section>
         <section className="space-y-4">
           <h3 className="text-sm font-semibold uppercase tracking-wide texto-sec">Acesso</h3>
@@ -161,7 +171,7 @@ export function FormUsuario({ aberto, usuario, aoFechar, aoSalvar }: {
 }
 
 // ------------------------------------------------------------------ Página com abas: Usuários | Permissões | Limites
-export function PaginaUsuarios({ aba = 'usuarios' }: { aba?: 'usuarios' | 'permissoes' | 'limites' }) {
+export function PaginaUsuarios({ aba = 'usuarios' }: { aba?: 'usuarios' | 'funcoes' | 'permissoes' | 'limites' }) {
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
   const toast = useToast();
@@ -183,10 +193,10 @@ export function PaginaUsuarios({ aba = 'usuarios' }: { aba?: 'usuarios' | 'permi
       <CabecalhoPagina titulo="Usuários e acessos" caminho={[{ rotulo: 'Administração' }, { rotulo: 'Usuários' }]} />
       <div className="mb-4">
         <Abas ativa={aba} onChange={(a) => nav(a === 'usuarios' ? '/usuarios' : `/usuarios/${a}`)} abas={[
-          { id: 'usuarios', rotulo: 'Usuários' }, { id: 'permissoes', rotulo: 'Permissões por perfil' }, { id: 'limites', rotulo: 'Limites de aprovação' },
+          { id: 'usuarios', rotulo: 'Usuários' }, { id: 'funcoes', rotulo: 'Funções' }, { id: 'permissoes', rotulo: 'Permissões por perfil' }, { id: 'limites', rotulo: 'Limites de aprovação' },
         ]} />
       </div>
-      {aba === 'permissoes' ? <Permissoes /> : aba === 'limites' ? <Limites /> : (
+      {aba === 'funcoes' ? <PaginaCadastro recurso="funcoes" titulo="" /> : aba === 'permissoes' ? <Permissoes /> : aba === 'limites' ? <Limites /> : (
         <Lista id="usuarios" endpoint="/api/usuarios" atualizar={atualizar}
           novo={{ rotulo: 'Novo usuário', aoClicar: () => setForm(true) }}
           linkLinha={(l) => `/usuarios/${l._id}`}
@@ -194,6 +204,7 @@ export function PaginaUsuarios({ aba = 'usuarios' }: { aba?: 'usuarios' | 'permi
           ocultas={['criado_em']}
           filtros={[
             { chave: 'perfil', rotulo: 'Perfil', tipo: 'selecao', opcoes: PERFIS.map((p) => ({ valor: p.valor, rotulo: p.rotulo })) },
+            { chave: 'funcao_id', rotulo: 'Função', tipo: 'selecao', ref: 'funcoes' },
             { chave: 'situacao', rotulo: 'Situação', tipo: 'selecao', opcoes: ['Ativo', 'Convidado', 'Bloqueado', 'Inativo', 'Arquivado'].map((x) => ({ valor: x, rotulo: x })) },
             { chave: 'dois_fatores', rotulo: '2 fatores', tipo: 'selecao', opcoes: [{ valor: 'sim', rotulo: 'Ativado' }, { valor: 'nao', rotulo: 'Desativado' }] },
             { chave: 'arquivados', rotulo: 'Incluir arquivados', tipo: 'selecao', opcoes: [{ valor: 'sim', rotulo: 'Sim' }] },
@@ -358,10 +369,11 @@ export function DetalheUsuario() {
           <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
             {[
               ['Nome', u.nome], ['E-mail', u.email], ['Perfil', PERFIS.find((p) => p.valor === u.perfil)?.rotulo],
+              ['Função', u.funcao_id ? <RotuloRef recurso="funcoes" id={u.funcao_id} /> : '—'], ['Telefone', u.telefone || '—'],
               ['Meta diária de páginas', u.meta_diaria_paginas != null ? fmtNumero(u.meta_diaria_paginas) : '—'],
               ['Cadastrado em', fmtDataHora(u.criado_em)], ['Cadastrado por', u.criado_por_nome ?? 'Sistema'],
               ['Última alteração', fmtDataHora(u.atualizado_em)],
-            ].map(([k, v]) => <div key={k}><dt className="texto-sec">{k}</dt><dd className="font-medium">{v}</dd></div>)}
+            ].map(([k, v]) => <div key={String(k)}><dt className="texto-sec">{k}</dt><dd className="font-medium">{v}</dd></div>)}
           </dl>
         </Cartao>
       )}

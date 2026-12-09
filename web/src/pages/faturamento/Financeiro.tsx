@@ -7,10 +7,9 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { fmtData, fmtMoeda } from '../../lib/formato';
 import { DetalheCadastro, lerNumero, PaginaCadastro, type Registro } from '../../components/Cadastro';
-import { Linhas } from '../../components/Graficos';
 import { SelecaoRef } from '../../components/SelecaoRef';
 import {
-  Abas, Botao, CabecalhoPagina, Campo, Cartao, cx, Entrada, ErroCaixa, Esqueleto, Indicador, Modal, Selecao, useConfirmar, useToast, Vazio,
+  Abas, Botao, CabecalhoPagina, Campo, Cartao, cx, Entrada, ErroCaixa, Esqueleto, Modal, Selecao, useConfirmar, useToast, Vazio,
 } from '../../components/ui';
 import { TabelaSimples } from '../operacao/Operacao';
 
@@ -293,43 +292,6 @@ export function PaginaBancos() {
 }
 
 // ================================================================ FLUXO DE CAIXA
-export function PaginaCaixa() {
-  const [dias, setDias] = useState(90);
-  const nav = useNavigate();
-  const f = useQuery({ queryKey: ['fluxo', dias], queryFn: () => api.get<{ dias: { dia: string; entradas: number; saidas: number; saldo: number }[]; contas: { id: string; banco: string; descricao: string | null; saldo: number }[] }>(`/api/financeiro/fluxo?dias=${dias}`) });
-  const ind = useQuery({ queryKey: ['indicadores-fin'], queryFn: () => api.get<Record<string, number>>('/api/financeiro/indicadores') });
-  const i = ind.data ?? {};
-  const negativo = f.data?.dias.find((d) => Number(d.saldo) < 0);
-  return (
-    <>
-      <CabecalhoPagina titulo="Fluxo de caixa" caminho={[{ rotulo: 'Financeiro' }, { rotulo: 'Fluxo de caixa' }]}
-        acoes={<Selecao className="w-auto" value={dias} onChange={(e) => setDias(Number(e.target.value))}>{[30, 60, 90, 180, 365].map((d) => <option key={d} value={d}>Próximos {d} dias</option>)}</Selecao>} />
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Indicador rotulo="Saldo em bancos" valor={fmtMoeda(i.saldo_bancos)} aoClicar={() => nav('/bancos')} />
-        <Indicador rotulo="A receber (30 dias)" valor={fmtMoeda(i.a_receber_30d)} detalhe={`Vencido: ${fmtMoeda(i.vencido)}`} tom={Number(i.vencido) > 0 ? 'alerta' : undefined} aoClicar={() => nav('/receber')} />
-        <Indicador rotulo="A pagar (30 dias)" valor={fmtMoeda(i.a_pagar_30d)} detalhe={i.aguardando_aprovacao ? `${i.aguardando_aprovacao} aguardando aprovação` : undefined} aoClicar={() => nav('/pagar')} />
-        <Indicador rotulo="Prazo médio de recebimento" valor={i.prazo_medio_recebimento != null ? `${i.prazo_medio_recebimento} dias` : '—'} />
-      </div>
-      {negativo && <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">O saldo projetado fica negativo em <b>{fmtData(negativo.dia.slice(0, 10))}</b> ({fmtMoeda(negativo.saldo)}).</div>}
-      {f.error ? <ErroCaixa erro={f.error} /> : !f.data ? <Esqueleto linhas={6} colunas={3} /> : (
-        <div className="grid gap-4 lg:grid-cols-3">
-          <Cartao titulo="Saldo projetado (contas a receber e a pagar em aberto)" className="lg:col-span-2">
-            <Linhas rotulos={f.data.dias.map((d) => fmtData(d.dia.slice(0, 10)).slice(0, 5))} formatar={(v) => fmtMoeda(v).replace(',00', '')}
-              series={[{ nome: 'Saldo projetado', valores: f.data.dias.map((d) => Number(d.saldo)) }]} />
-          </Cartao>
-          <Cartao titulo="Saldo por conta" corpo={false}>
-            <TabelaSimples cabecalho={['Conta', 'Saldo']} linhas={f.data.contas.map((c) => [c.descricao || c.banco, fmtMoeda(c.saldo)])} />
-          </Cartao>
-          <Cartao titulo="Próximos dias com movimento" corpo={false} className="lg:col-span-3">
-            <TabelaSimples cabecalho={['Dia', 'Entradas', 'Saídas', 'Saldo']}
-              linhas={f.data.dias.filter((d) => Number(d.entradas) || Number(d.saidas)).slice(0, 30).map((d) => [fmtData(d.dia.slice(0, 10)), fmtMoeda(d.entradas), fmtMoeda(d.saidas),
-                <span key="s" className={cx(Number(d.saldo) < 0 && 'text-red-600')}>{fmtMoeda(d.saldo)}</span>])} />
-          </Cartao>
-        </div>
-      )}
-    </>
-  );
-}
 
 // ================================================================ DRE e margem
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];

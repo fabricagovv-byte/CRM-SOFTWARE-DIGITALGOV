@@ -249,6 +249,19 @@ test('equipe e personalização: funções no usuário e campos extras no contra
   const r = await ger.put(`/api/r/contratos/${ct.id}`, { campos_extras: { numero_da_ata_sei: '0012/2026', regiao: 'Sul' } });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.deepEqual((await um(`select campos_extras from contratos where id = $1`, [ct.id])).campos_extras, { numero_da_ata_sei: '0012/2026', regiao: 'Sul' });
+  // validação: opção fora da lista, chave desconhecida descartada, obrigatório
+  const defs = (await ger.get('/api/campos-extras/contratos')).json as { chave: string }[];
+  assert.deepEqual(defs.map((d) => d.chave).sort(), ['numero_da_ata_sei', 'regiao']);
+  assert.equal((await ger.put(`/api/r/contratos/${ct.id}`, { campos_extras: { regiao: 'Leste' } })).status, 400);
+  await ger.put(`/api/r/contratos/${ct.id}`, { campos_extras: { regiao: 'Norte', invasor: '<script>' } });
+  assert.deepEqual((await um(`select campos_extras from contratos where id = $1`, [ct.id])).campos_extras, { regiao: 'Norte' });
+  const obr = await adm.post('/api/r/campos_extras', { tabela: 'contratos', rotulo: 'Valor da garantia', tipo: 'moeda', obrigatorio: true });
+  const falta = await ger.put(`/api/r/contratos/${ct.id}`, { campos_extras: { regiao: 'Norte' } });
+  assert.equal(falta.status, 400);
+  assert.match(falta.json.erro ?? falta.json.message ?? JSON.stringify(falta.json), /Valor da garantia/);
+  await ger.put(`/api/r/contratos/${ct.id}`, { campos_extras: { regiao: 'Norte', valor_da_garantia: '1.500,50' } });
+  assert.equal((await um(`select campos_extras->>'valor_da_garantia' v from contratos where id = $1`, [ct.id])).v, '1500.5');
+  await adm.put(`/api/r/campos_extras/${obr.json.id}`, { ativo: false });
 });
 
 test('fluxo de caixa: realizado + previsto, custos dos projetos e saldo acumulado', async () => {

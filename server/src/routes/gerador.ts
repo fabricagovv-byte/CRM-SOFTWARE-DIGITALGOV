@@ -118,7 +118,7 @@ Não use CSS externo, scripts nem imagens. Não invente seções que o exemplo n
                                  where categoria = 'Propostas' and not arquivado and (id = $1 or ($1 is null and chave = 'proposta_comercial'))
                                  order by id = $1 desc limit 1`, [q.modelo_id ?? null])).rows[0];
       if (!m) throw new ErroHttp(404, 'Modelo de proposta não encontrado');
-      const d = await montarDocumento(c, 'proposta_comercial', id, m.conteudo);
+      const d = await montarDocumento(c, 'proposta_comercial', id, m.conteudo, { semLogoAuto: Boolean(m.timbrado_topo) });
       await c.query(`update propostas set modelo_id = $2 where id = $1 and modelo_id is distinct from $2`, [id, m.id]);
       await c.query(`insert into relatorios_gerados (modelo_id, relatorio, filtros) values ($1, 'proposta_comercial', $2)`, [m.id, { id, formato: q.formato }]);
       const codigo = (await c.query(`select codigo from propostas where id = $1`, [id])).rows[0]?.codigo ?? 'proposta';

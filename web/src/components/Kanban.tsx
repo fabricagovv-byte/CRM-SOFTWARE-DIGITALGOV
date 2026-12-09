@@ -1,4 +1,4 @@
-// Quadro em colunas com arrastar e soltar (funil, lotes, licitações, tarefas).
+// Quadro em colunas com arrastar e soltar (funil, projetos, licitações, tarefas).
 // No celular, cada cartão também tem um seletor "Mover para" (arrastar não funciona bem no toque).
 import { useState, type ReactNode } from 'react';
 import { cx } from './ui';

@@ -118,7 +118,7 @@ function BuscaGlobal() {
     <div ref={ref} className="relative w-full max-w-md">
       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
       <input value={q} onChange={(e) => { setQ(e.target.value); setAberta(true); }} onFocus={() => setAberta(true)}
-        placeholder="Buscar clientes, contratos, lotes, notas, licitações…  (Ctrl+K)"
+        placeholder="Buscar clientes, contratos, projetos, notas, licitações…  (Ctrl+K)"
         className="campo h-9 pl-9" aria-label="Busca global"
         onKeyDown={(e) => { if (e.key === 'Enter' && r.data?.[0]) ir(r.data[0].rota); if (e.key === 'Escape') setAberta(false); }} />
       {aberta && deb.length >= 2 && (

@@ -33,7 +33,7 @@ function ModalMontar({ aberto, aoFechar, contratoInicial }: { aberto: boolean; a
     <Modal aberto={aberto} aoFechar={aoFechar} titulo="Montar medição"
       rodape={<><Botao variante="secundario" onClick={aoFechar}>Cancelar</Botao><Botao carregando={enviando} disabled={!contrato} onClick={montar}>Montar</Botao></>}>
       <div className="space-y-4">
-        <p className="text-sm texto-sec">O sistema reúne as páginas aprovadas no controle de qualidade, por lote, ainda não medidas, e calcula os valores com o preço atual do contrato.</p>
+        <p className="text-sm texto-sec">O sistema reúne as páginas produzidas em cada projeto (cidade) ainda não medidas, e calcula os valores com o preço atual do contrato.</p>
         <Campo rotulo="Contrato" obrigatorio><SelecaoRef recurso="contratos" valor={contrato} onChange={setContrato} /></Campo>
         <div className="grid grid-cols-2 gap-3">
           <Campo rotulo="Período: início"><Entrada type="date" value={inicio} onChange={(e) => setInicio(e.target.value)} /></Campo>
@@ -86,31 +86,31 @@ function Conferencias({ id }: { id: string }) {
   );
 }
 
-function IncluirLote({ id }: { id: string }) {
+function IncluirProjeto({ id }: { id: string }) {
   const toast = useToast();
   const qc = useQueryClient();
   const [aberto, setAberto] = useState(false);
-  const [lote, setLote] = useState('');
+  const [projeto, setProjeto] = useState('');
   const [qtd, setQtd] = useState('');
-  const r = useQuery({ queryKey: ['lotes-disp', id], enabled: aberto, queryFn: () => api.get<{ id: string; codigo: string; disponivel: number }[]>(`/api/medicoes/${id}/lotes-disponiveis`) });
+  const r = useQuery({ queryKey: ['projetos-disp', id], enabled: aberto, queryFn: () => api.get<{ id: string; codigo: string; nome: string; cidade: string; uf: string; disponivel: number }[]>(`/api/medicoes/${id}/projetos-disponiveis`) });
   async function incluir() {
     try {
-      await api.post(`/api/medicoes/${id}/incluir-lote`, { lote_id: lote, quantidade: Number(qtd) });
-      toast('Lote incluído'); setAberto(false); setLote(''); setQtd('');
+      await api.post(`/api/medicoes/${id}/incluir-projeto`, { projeto_id: projeto, quantidade: Number(qtd) });
+      toast('Projeto incluído'); setAberto(false); setProjeto(''); setQtd('');
       qc.invalidateQueries({ queryKey: ['lista'] }); qc.invalidateQueries({ queryKey: ['registro', 'medicoes', id] }); qc.invalidateQueries({ queryKey: ['conferencias', id] });
     } catch (e) { toast((e as Error).message, 'erro'); }
   }
   return (
     <>
-      <Botao variante="secundario" onClick={() => setAberto(true)}>Incluir lote</Botao>
-      <Modal aberto={aberto} aoFechar={() => setAberto(false)} titulo="Incluir páginas de um lote"
-        rodape={<><Botao variante="secundario" onClick={() => setAberto(false)}>Cancelar</Botao><Botao disabled={!lote || !Number(qtd)} onClick={incluir}>Incluir</Botao></>}>
-        {r.data && !r.data.length ? <p className="text-sm texto-sec">Não há páginas aprovadas pendentes de medição neste contrato.</p> : (
+      <Botao variante="secundario" onClick={() => setAberto(true)}>Incluir projeto</Botao>
+      <Modal aberto={aberto} aoFechar={() => setAberto(false)} titulo="Incluir páginas de um projeto"
+        rodape={<><Botao variante="secundario" onClick={() => setAberto(false)}>Cancelar</Botao><Botao disabled={!projeto || !Number(qtd)} onClick={incluir}>Incluir</Botao></>}>
+        {r.data && !r.data.length ? <p className="text-sm texto-sec">Não há páginas produzidas pendentes de medição neste contrato.</p> : (
           <div className="space-y-3">
-            <Campo rotulo="Lote">
-              <Selecao value={lote} onChange={(e) => { setLote(e.target.value); setQtd(String(r.data?.find((l) => l.id === e.target.value)?.disponivel ?? '')); }}>
+            <Campo rotulo="Projeto (cidade)">
+              <Selecao value={projeto} onChange={(e) => { setProjeto(e.target.value); setQtd(String(r.data?.find((l) => l.id === e.target.value)?.disponivel ?? '')); }}>
                 <option value="">Selecione…</option>
-                {r.data?.map((l) => <option key={l.id} value={l.id}>{l.codigo} — {fmtNumero(l.disponivel)} páginas disponíveis</option>)}
+                {r.data?.map((l) => <option key={l.id} value={l.id}>{l.cidade}/{l.uf} · {l.nome} — {fmtNumero(l.disponivel)} páginas a medir</option>)}
               </Selecao>
             </Campo>
             <Campo rotulo="Quantidade de páginas"><Entrada inputMode="numeric" value={qtd} onChange={(e) => setQtd(e.target.value.replace(/\D/g, ''))} /></Campo>
@@ -161,7 +161,7 @@ export function DetalheMedicao() {
         {r.motivo_contestacao && r.status === 'Contestada' ? <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"><b>Contestação do fiscal:</b> {String(r.motivo_contestacao)}</div> : null}
         {r.status === 'Rascunho' && <Conferencias id={id} />}
       </>}
-      filhos={[{ recurso: 'itens_medicao', rotulo: 'Itens', props: emRascunho ? { extras: <IncluirLote id={id} /> } : { semNovo: true } }]} />
+      filhos={[{ recurso: 'itens_medicao', rotulo: 'Itens', props: emRascunho ? { extras: <IncluirProjeto id={id} /> } : { semNovo: true } }]} />
   );
 }
 

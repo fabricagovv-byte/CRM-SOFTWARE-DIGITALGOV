@@ -17,7 +17,7 @@ import {
 export function rotaDoRegistro(tabela?: string | null, id?: string | null) {
   if (!tabela || !id) return null;
   const m: Record<string, string> = {
-    clientes: '/clientes/', contratos: '/contratos/', maquinas: '/maquinas/', lotes: '/lotes/', medicoes: '/medicoes/', notas_fiscais: '/notas/',
+    clientes: '/clientes/', contratos: '/contratos/', maquinas: '/maquinas/', projetos: '/projetos/', medicoes: '/medicoes/', notas_fiscais: '/notas/',
     contas_receber: '/receber/', contas_pagar: '/pagar/', renovacoes: '/renovacoes/', licitacoes: '/licitacoes/', propostas: '/propostas/',
   };
   if (m[tabela]) return m[tabela] + id;

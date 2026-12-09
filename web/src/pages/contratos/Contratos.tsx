@@ -1,5 +1,5 @@
 // Módulo 5: Contratos — lista com atalhos, cadastro (manual, por PDF com IA ou a partir de licitação/proposta),
-// detalhe com painel de saldo, consumo x linha ideal, aditivos, empenhos, lotes e medições.
+// detalhe com painel de saldo, consumo x linha ideal, aditivos, empenhos, projetos e medições.
 import { useQuery } from '@tanstack/react-query';
 import { Bot, FileUp, RefreshCw, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -246,7 +246,7 @@ export function DetalheContrato() {
         { recurso: 'aditivos', rotulo: 'Aditivos' },
         { recurso: 'empenhos', rotulo: 'Empenhos', props: { celula: { saldo: (v) => <span className="num">{fmtMoeda(v)}</span> } } },
         { recurso: 'itens_contrato', rotulo: 'Serviços adicionais' },
-        ...(pode('lotes') ? [{ recurso: 'lotes', rotulo: 'Lotes' }] : []),
+        ...(pode('projetos') ? [{ recurso: 'projetos', rotulo: 'Projetos (cidades)' }] : []),
         ...(pode('medicoes') ? [{ recurso: 'medicoes', rotulo: 'Medições', props: { semNovo: true } }] : []),
       ]}
       status={(r) => <Etiqueta>{String(r.status)}</Etiqueta>} />
