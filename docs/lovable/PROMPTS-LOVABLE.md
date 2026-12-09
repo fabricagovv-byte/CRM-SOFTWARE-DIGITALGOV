@@ -1,6 +1,6 @@
 # DigitalGov CRM: prompts para o Lovable (versão colorida)
 
-Este arquivo recria o CRM da DigitalGov no **Lovable** em 14 prompts. Ele tem o mesmo escopo do código deste repositório (branch `crm-completo`) e o visual colorido.
+Este arquivo recria o CRM da DigitalGov no **Lovable** em 15 prompts. Ele tem o mesmo escopo do código deste repositório (branch `crm-completo`) e o visual colorido.
 
 ## Como usar
 
@@ -8,7 +8,7 @@ Este arquivo recria o CRM da DigitalGov no **Lovable** em 14 prompts. Ele tem o 
 2. Cole **um prompt por vez**, na ordem. Espere o Lovable terminar e teste antes de mandar o próximo. Prompts grandes demais de uma vez costumam sair incompletos.
 3. Depois de cada prompt, faça o **teste de persistência**: cadastre algo, recarregue a página e confira se o dado continua lá e se os totais mudaram.
 4. **Chaves de API** (IA, e-mail, NFS-e, boleto) vão em **Cloud → Secrets**. Nunca cole uma chave dentro de um prompt.
-5. Se algo sair errado, responda com o problema exato, por exemplo: "o saldo do contrato não desconta a produção aprovada; corrija a função do saldo".
+5. Se algo sair errado, responda com o problema exato, por exemplo: "o saldo do contrato não desconta a produção lançada; corrija a função do saldo".
 
 ---
 
@@ -56,7 +56,7 @@ DESIGN COLORIDO (muito importante)
 - Gráficos: barras com cantos arredondados de 4px, linha de meta tracejada cinza, legenda + rótulo no fim de cada linha, tooltip ao passar o mouse; nunca dois eixos Y.
 
 LAYOUT FIXO
-- Barra superior: busca global (clientes, contratos, lotes, notas, licitações; atalho Ctrl+K), botão "+ Novo" (Cliente, Contrato, Registrar produção, Tarefa, Usuário), sino de avisos com contador (vermelho se houver crítico), botão do assistente (ícone de brilho fúcsia), nome/perfil e menu (Meu perfil, Modo escuro, Sair).
+- Barra superior: busca global (clientes, contratos, projetos, notas, licitações; atalho Ctrl+K), botão "+ Novo" (Cliente, Contrato, Lançar produção, Tarefa, Usuário), sino de avisos com contador (vermelho se houver crítico), botão do assistente (ícone de brilho fúcsia), nome/perfil e menu (Meu perfil, Modo escuro, Sair).
 
 PADRÕES DE TELA (criar componentes reutilizáveis)
 - LISTA: busca, painel de filtros, chips dos filtros ativos, colunas configuráveis, ordenação, paginação 25/50/100, seleção múltipla com ações em lote, exportar Excel, "+ Novo", linha clicável abre o detalhe, estado vazio com botão "Cadastrar o primeiro", esqueleto ao carregar.
@@ -88,7 +88,7 @@ Tabelas: clientes (codigo CLI-0001, tipo_pessoa, cnpj_cpf único, razao_social, 
 ```text
 Construa o módulo CONTRATOS (grupo Contratos, cor azul).
 
-Tabelas: contratos (codigo CT-AAAA-NNN, numero, numero_processo, licitacao_id, proposta_id, modalidade, cliente_id, objeto, data_assinatura, inicio, fim, prorrogavel, paginas_contratadas, valor_pagina, valor_total, permite_excedente, valor_pagina_excedente, limite_excedente_pct, tipo_cobranca, gatilho_faturamento tipo+parâmetro (mensal no dia X | a cada N páginas | por lote entregue), dia_vencimento, prazo_pagamento_dias, exige_aceite_fiscal, indice_reajuste, data_base_reajuste, codigo_servico_municipal, aliquota_iss, retencoes jsonb, gestor_contato_id, fiscal_contato_id, responsavel_id, meta_diaria, paginas_anteriores_crm, data_corte, valor_ja_faturado, valor_ja_recebido, status, contrato_anterior_id, centro_custo_id, resumo_ia); itens_contrato; aditivos (numero, tipo prazo|quantidade|valor|reajuste, data, nova_data_fim, paginas_delta, novo_valor_pagina, valor, justificativa); empenhos (numero, data, valor, dotacao, tipo, valor_utilizado).
+Tabelas: contratos (codigo CT-AAAA-NNN, numero, numero_processo, licitacao_id, proposta_id, modalidade, cliente_id, objeto, data_assinatura, inicio, fim, prorrogavel, paginas_contratadas, valor_pagina, valor_total, permite_excedente, valor_pagina_excedente, limite_excedente_pct, tipo_cobranca, gatilho_faturamento tipo+parâmetro (mensal no dia X | a cada N páginas | por entrega aceita do projeto), dia_vencimento, prazo_pagamento_dias, exige_aceite_fiscal, indice_reajuste, data_base_reajuste, codigo_servico_municipal, aliquota_iss, retencoes jsonb, gestor_contato_id, fiscal_contato_id, responsavel_id, meta_diaria, paginas_anteriores_crm, campos_extras jsonb, data_corte, valor_ja_faturado, valor_ja_recebido, status, contrato_anterior_id, centro_custo_id, resumo_ia); itens_contrato; aditivos (numero, tipo prazo|quantidade|valor|reajuste, data, nova_data_fim, paginas_delta, novo_valor_pagina, valor, justificativa); empenhos (numero, data, valor, dotacao, tipo, valor_utilizado).
 
 CÁLCULOS (view contratos_saldo no banco):
 - paginas_totais = contratadas + soma dos aditivos (±)
@@ -100,7 +100,7 @@ STATUS: Rascunho → Ativo | Cancelado; Ativo → Suspenso | Em renovação | En
 TELAS
 - Lista com atalhos em chips (Ativos, Acima de 85%, Vencem em 90 dias, Em renovação) e coluna de consumo com barra colorida (verde < 70%, laranja 70–85%, vermelho > 85%).
 - Novo contrato de 3 formas: manual; a partir de licitação ganha ou proposta aprovada (já preenchido); ou "Enviar PDF do contrato": uma Edge Function manda o PDF para a IA (API da Anthropic, modelo claude-opus-5-5, chave em Secrets ANTHROPIC_API_KEY), que devolve os campos e a confiança de cada um; campos com confiança < 0,7 ficam destacados em amarelo para conferência; o PDF vira anexo.
-- Detalhe: números no cabeçalho (contratadas, saldo, consumo com barra, vigência e dias restantes, valor total, a faturar), banner com o resumo do contrato em linguagem simples gerado pela IA, aba Consumo com gráfico de linhas "consumido acumulado × ritmo ideal" (linha ideal tracejada) e barras de páginas por mês; abas Aditivos, Empenhos, Itens, Lotes, Medições.
+- Detalhe: números no cabeçalho (contratadas, saldo, consumo com barra, vigência e dias restantes, valor total, a faturar), banner com o resumo do contrato em linguagem simples gerado pela IA, aba Consumo com gráfico de linhas "consumido acumulado × ritmo ideal" (linha ideal tracejada) e barras de páginas por mês; abas Aditivos, Empenhos, Itens, Projetos (cidades), Medições; campos personalizados do ADM aparecem no formulário e no detalhe.
 - Ações: mudar status, Iniciar renovação, Montar medição, Relatório do contrato e Atestado de capacidade técnica (documentos imprimíveis a partir de modelos).
 - SUPORTE vê contratos sem valores.
 ```
@@ -115,31 +115,29 @@ Tabelas: maquinas (codigo MAQ-001, tipo scanner|planetário|impressora|outro, ma
 - Abrir manutenção muda a máquina para "Em manutenção"; concluir volta para "Ativa".
 ```
 
-## Prompt 4: produção, lotes e qualidade
+## Prompt 4: projetos (cidades) e lançar produção, sem lotes
 
 ```text
-Construa o módulo PRODUÇÃO (grupo Operação, cor verde).
-Tabelas: recebimentos (contrato_id, protocolo, data, caixas, descricao, recebido_de, recebido_por, termo); lotes (codigo LOT-AAAA-NNNN, recebimento_id, contrato_id, etapa_atual, etapa_desde, paginas_estimadas, paginas_digitalizadas, paginas_aprovadas, responsavel_id, status Em andamento|Concluído|Devolvido); etapas_lote (histórico); apontamentos (lote_id, contrato_id, maquina_id, operador_id, data, turno, paginas, imagens, horas); controle_qualidade (lote_id, data, amostra, aprovadas, reprovadas, motivos jsonb); metas (alvo contrato|maquina|operador, alvo_id, periodo, quantidade); ocorrencias (tipo, data, descricao, lote_id, maquina_id, tempo_perdido).
-Etapas do lote: Recebido → Preparação → Digitalização → Indexação → Qualidade → Entrega (e Devolução).
+Construa PROJETOS (grupo Contratos) e PRODUÇÃO (grupo Operação, cor verde). Não existem lotes nem controle de qualidade por lote: cada contrato tem projetos (a cidade / o local de trabalho) e a produção é lançada por projeto + máquina + dia.
+Tabelas: funcoes (nome, descricao, ativa; só ADM grava); projetos (codigo PRJ-AAAA-NNN, contrato_id, nome, cidade, uf, endereco_local, status Planejado|Em andamento|Pausado|Concluído, inicio, fim, meta_diaria, paginas_previstas, responsavel_id, observacoes, logo, painel_token único de 64 caracteres, painel_ativo, painel_config jsonb, campos_extras jsonb); projeto_equipe (projeto_id, usuario_id opcional, nome, funcao_id, telefone, inicio, fim, mostrar_no_painel); projeto_custos (projeto_id, tipo Aluguel do local|Café da manhã|Alimentação|Hospedagem|Transporte|Salários|Material|Outro, descricao, valor, recorrencia Mensal|Único, dia_vencimento, inicio, fim; SUPORTE não vê); apontamentos (projeto_id, contrato_id preenchido pelo projeto, maquina_id, operador_id, data, turno, paginas, imagens, horas, observacao, historico); maquinas.projeto_id (onde a máquina está); metas; ocorrencias (projeto_id, maquina_id, tipo, data, descricao, tempo_perdido). View projetos_resumo (produzidas, hoje, mês, média por dia, última produção, medidas, a medir, pessoas, máquinas, custo do mês).
 
 REGRAS NO BANCO
-- Não aponta produção em contrato que não está Ativo nem em máquina Em manutenção; com saldo zerado só se o contrato permitir excedente.
-- O apontamento soma no contador da máquina e na meta do operador.
-- Só a produção aprovada no controle de qualidade desconta o saldo do contrato e entra em medição.
+- Só lança em projeto Planejado ou Em andamento de contrato Ativo; data no futuro é recusada; máquina Em manutenção é recusada; com saldo zerado só se o contrato permitir excedente. O primeiro lançamento muda o projeto de Planejado para Em andamento.
+- A produção lançada (não histórica) desconta o saldo do contrato e fica "a medir" no projeto.
+- Vários lançamentos de uma vez são gravados juntos: se um falhar, nenhum é gravado.
 
 TELAS
-- "Registrar produção" pensada para TABLET: campo grande do código do lote (aceita leitura de QR Code pela câmera), botões grandes com as máquinas ativas, campos de páginas e horas, botão enorme "Registrar"; mostra a produção do dia × meta do operador.
-- Produção com abas: Painel (indicadores coloridos do dia, gráfico diário com meta tracejada, ranking por máquina e por operador), Apontamentos, Recebimentos, Qualidade, Ocorrências, Metas.
-- Lotes: alternar Quadro (Kanban colorido por etapa, arrastar muda a etapa e grava o histórico) / Lista; cartão mostra contrato, páginas digitalizadas/estimadas com barra e dias na etapa.
-- Botão "Etiquetas" gera etiquetas com QR Code dos lotes para imprimir.
+- "Lançar produção" (uma tela só, sem poluição visual, boa no tablet): 1) cartões dos projetos com cidade/UF, nome e contrato; 2) dia com botões Hoje / Ontem / outra data e turno; 3) uma linha por máquina do projeto com Páginas, Horas e Operador (quem lança já vem escolhido; máquina em manutenção aparece apagada); barra de progresso da meta do dia; barra fixa no rodapé com o projeto, o saldo do contrato e o botão "Lançar N páginas"; lista recolhível dos lançamentos do dia.
+- Produção com abas: Painel (filtro por período e projeto; indicadores; páginas por dia; tabelas por projeto, por pessoa com função e meta, por máquina), Lançamentos, Ocorrências, Metas.
+- Projetos: Quadro Kanban colorido por status (arrastar muda o status; cartão com cidade, nome, cliente, contrato, hoje × meta com barra, pessoas, máquinas e "Painel no ar") / Lista. Detalhe com números (hoje/meta, mês, média, total/previstas, custo do local no mês, saldo do contrato), botões Lançar produção / Iniciar / Pausar / Concluir / Reabrir, abas Produção (gráfico 30 dias com meta tracejada, por máquina, por pessoa), Painel do gestor, Equipe, Custos do local, Máquinas, Lançamentos.
 ```
 
 ## Prompt 5: dashboards
 
 ```text
 Construa o DASHBOARD por perfil (grupo Visão geral, cor índigo), com tudo calculado no banco (função RPC) e respeitando o RLS. Filtros no topo: período (de/até, padrão = mês atual), cliente e contrato.
-- SUPORTE ("Meu dia"): minha produção hoje × meta (indicador colorido), lotes comigo, tarefas abertas/atrasadas, botão grande "Registrar produção", gráfico diário com meta tracejada, listas dos meus lotes, tarefas e avisos.
-- ADM e GERENTE: indicadores coloridos (produção hoje, páginas no mês com variação vs. mesmo período do mês anterior, a faturar, faturado no mês, a receber com valor em atraso, saldo em caixa e margem média só ADM); avisos críticos e altos; produção diária; lotes por etapa; produção por máquina e por operador (barras horizontais); tabela de saldo dos contratos ativos (barra de consumo, previsão de término, dias para vencer); medições aguardando aprovação; licitações dos próximos 7 dias; faturamento 12 meses; receita × despesa 6 meses (2 linhas); contratos com maior margem; faturas vencidas.
+- SUPORTE ("Meu dia"): minha produção hoje × meta (indicador colorido), meus projetos, tarefas abertas/atrasadas, botão grande "Lançar produção", gráfico diário com meta tracejada, lista dos meus projetos de hoje (clicar abre o lançamento já no projeto), tarefas e avisos.
+- ADM e GERENTE: indicadores coloridos (produção hoje, páginas no mês com variação vs. mesmo período do mês anterior, a faturar, faturado no mês, a receber com valor em atraso, saldo em caixa e margem média só ADM); avisos críticos e altos; produção diária; produção por projeto hoje (barra hoje × meta); produção por máquina e por operador (barras horizontais); tabela de saldo dos contratos ativos (barra de consumo, previsão de término, dias para vencer); medições aguardando aprovação; licitações dos próximos 7 dias; faturamento 12 meses; receita × despesa 6 meses (2 linhas); contratos com maior margem; faturas vencidas.
 - ADM: bloco recolhível "Usuários, acessos e segurança" (ativos, aguardando 1º acesso, falhas de login 24 h, alterações hoje, acessos por dia, atividade recente).
 - Cada indicador e linha é clicável e leva para a lista filtrada.
 ```
@@ -151,7 +149,7 @@ Construa a CENTRAL DE AVISOS e TAREFAS E AGENDA (grupo Visão geral).
 Tabelas: regras_aviso (tipo, condicao jsonb, prioridade Crítica|Alta|Média|Baixa, destinatarios, canais, ativa); avisos (regra_id, tipo, prioridade, mensagem, tabela, registro_id, chave_unica para não duplicar, status Aberto|Resolvido, lido_por uuid[], resolvido_por, resolvido_em, comentario_resolucao, adiado_ate); tarefas (titulo, descricao, tabela, registro_id, responsavel_id, prazo, prioridade, status A fazer|Fazendo|Feita, checklist jsonb); eventos_agenda (titulo, tipo, inicio, fim, tabela, registro_id, participantes, lembrete).
 
 ROTINAS (pg_cron ou Edge Function agendada; mensagens com números no formato brasileiro):
-saldo do contrato em 70/85/95/100%; vigência em 90/60/30/15 dias (dispara renovação); manutenção preventiva próxima; máquina ociosa; lote parado na mesma etapa há mais de X dias; certidões em 30/15/5 dias e vencendo antes de uma abertura; sessão de licitação (1 dia, 2 h); contas a pagar do dia e atrasadas; faturas vencidas; empenho abaixo de 20%; fluxo de caixa com saldo negativo previsto.
+saldo do contrato em 70/85/95/100%; vigência em 90/60/30/15 dias (dispara renovação); manutenção preventiva próxima; máquina ociosa; certidões em 30/15/5 dias e vencendo antes de uma abertura; sessão de licitação (1 dia, 2 h); contas a pagar do dia e atrasadas; faturas vencidas; empenho abaixo de 20%; fluxo de caixa com saldo negativo previsto.
 
 TELAS
 - Avisos: abas Abertos | Adiados | Resolvidos, filtro de prioridade (etiquetas coloridas), busca, "Marcar todos como lidos", Resolver (com comentário), Adiar (até uma data), link para o registro de origem. O sino da barra superior mostra o contador de não lidos (vermelho se houver crítico).
@@ -162,7 +160,7 @@ TELAS
 
 ```text
 Construa MEDIÇÕES (grupo Contratos) e NOTAS FISCAIS (grupo Financeiro, cor âmbar).
-Tabelas: medicoes (codigo MED-AAAA-NNN, contrato_id, empenho_id, periodo_inicio, periodo_fim, paginas, valor_bruto, glosas, retencoes, valor_liquido, status, aprovado_por, aceito_fiscal_em, aceito_por, motivo_contestacao); itens_medicao (tipo paginas|excedente|servico, lote_id, descricao, quantidade, valor_unitario, total); notas_fiscais (medicao_id, contrato_id, cliente_id, numero, serie, data_emissao, vencimento, codigo_servico, descricao, valor_bruto, retencoes jsonb, valor_liquido, status, pdf, xml, motivo_rejeicao, motivo_cancelamento).
+Tabelas: medicoes (codigo MED-AAAA-NNN, contrato_id, empenho_id, periodo_inicio, periodo_fim, paginas, valor_bruto, glosas, retencoes, valor_liquido, status, aprovado_por, aceito_fiscal_em, aceito_por, motivo_contestacao); itens_medicao (tipo paginas|excedente|servico, projeto_id, descricao, quantidade, valor_unitario, total); notas_fiscais (medicao_id, contrato_id, cliente_id, numero, serie, data_emissao, vencimento, codigo_servico, descricao, valor_bruto, retencoes jsonb, valor_liquido, status, pdf, xml, motivo_rejeicao, motivo_cancelamento).
 
 REGRAS: uma página só pode estar em UMA medição; só entra produção aprovada no CQ; valor não ultrapassa o saldo do contrato nem do empenho sem autorização do ADM; o GERENTE aprova até o limite de aprovação; nota só sai de medição aprovada (e aceita pelo fiscal se o contrato exigir). A rotina de gatilho cria a medição em rascunho automaticamente.
 
@@ -170,8 +168,8 @@ STATUS DA MEDIÇÃO: Rascunho → Enviada para aprovação → Aprovada → Envi
 STATUS DA NOTA: Rascunho → Enviada à prefeitura | Autorizada | Cancelada; Enviada → Autorizada | Rejeitada; Rejeitada → Rascunho | Cancelada; Autorizada → Cancelada | Substituída (só ADM).
 
 TELAS
-- "Montar medição" (a partir do contrato): escolhe o período, o sistema traz os lotes com produção aprovada ainda não medida, calcula páginas, excedente, retenções (ISS e demais do contrato) e valor líquido.
-- Detalhe da medição: banner de conferências (lotes com páginas sem CQ, saldo/empenho insuficiente) só enquanto Rascunho; itens editáveis só em Rascunho ("Incluir lote"); botões de status; "Gerar nota fiscal"; "Boletim de medição" imprimível a partir do modelo.
+- "Montar medição" (a partir do contrato): escolhe o período, o sistema traz um item por projeto com a produção ainda não medida, calcula páginas, excedente, retenções (ISS e demais do contrato) e valor líquido.
+- Detalhe da medição: banner de conferências (saldo/empenho insuficiente, projeto com menos páginas a medir do que o item) só enquanto Rascunho; itens editáveis só em Rascunho ("Incluir projeto" com a quantidade); botões de status; "Gerar nota fiscal"; "Boletim de medição" imprimível a partir do modelo.
 - Nota: emitir por API de NFS-e (secret) ou "Registrar nota emitida fora" (número e data → Autorizada). Nota autorizada gera a conta a receber.
 ```
 
@@ -185,7 +183,7 @@ TELAS
 - Contas a receber: lista com dias de atraso e status colorido ("Atrasada" calculado); baixa total/parcial (gera movimento bancário), renegociar (gera nova conta ligada); aba Régua de cobrança.
 - Contas a pagar: aprovação conforme limite, baixa, rateio por centro de custo em modal, abas Fornecedores, Categorias, Centros de custo.
 - Bancos: contas e saldos, movimentos, transferência entre contas, Conciliação: importar OFX/CSV e o sistema sugere o casamento com contas a receber/pagar.
-- Fluxo de caixa: indicadores coloridos, gráfico de saldo projetado 90 dias, tabela por conta.
+- Fluxo de caixa (refeito): período com atalhos (próximos 30/90 dias, últimos 30 + próximos 90, este ano, 12 meses) ou datas livres; agrupar por dia, semana ou mês; filtro por conta; liga/desliga "custos dos projetos" (aluguel do local, café da manhã, hospedagem… gerados mês a mês) e "medições ainda sem nota". Junta o REALIZADO (movimentos bancários) e o PREVISTO (a receber, a pagar, medições aprovadas sem nota no prazo de pagamento do contrato, custos dos projetos; o que está atrasado entra hoje). Indicadores: saldo hoje, saldo no início, entradas, saídas, saldo no fim; alerta vermelho do primeiro período com caixa negativo; gráfico de entradas (para cima) e saídas (para baixo, previsto mais claro) e um segundo gráfico do saldo acumulado; abas Por período (entradas/saídas realizadas e previstas, resultado, saldo), Por categoria (clicar filtra os lançamentos), Lançamentos, Contas.
 - DRE gerencial mensal e acumulada (grupos recolhíveis) e margem por contrato (receita − custos rateados).
 ```
 
@@ -217,8 +215,8 @@ Tabelas: oportunidades (cliente_id, titulo, etapa_funil Prospecção|Qualificaç
 
 ```text
 Construa RELATÓRIOS (grupo Relatórios, cor ciano) e IMPORTAÇÃO (grupo Administração).
-- Catálogo de relatórios por categoria: Produção diária, Produtividade por operador, Saldo de contratos, Contratos a vencer, Medições do período, Notas fiscais emitidas, Contas a receber em aberto, Margem por contrato, Desempenho em licitações, Máquinas e manutenções, Controle de qualidade. Cada um tem os filtros que fazem sentido (período, cliente, contrato, operador, máquina), mostra a tabela na tela com linha de totais, exporta Excel e envia por e-mail (planilha anexa). Relatórios com R$ não aparecem para SUPORTE.
-- Modelos de documento (só ADM edita): boletim de medição, proposta comercial, termo de recebimento, atestado de capacidade técnica, relatório do contrato. Editor HTML com variáveis {{nome_variavel}}, prévia ao lado com dados reais (variável sem dado fica destacada em amarelo), cada gravação cria uma nova versão.
+- Catálogo de relatórios por categoria: Produção diária, Produtividade por operador, Saldo de contratos, Contratos a vencer, Medições do período, Notas fiscais emitidas, Contas a receber em aberto, Margem por contrato, Desempenho em licitações, Máquinas e manutenções, Produção por projeto, Produção por projeto e máquina, Custos dos projetos, Equipe dos projetos. Cada um tem os filtros que fazem sentido (período, cliente, contrato, projeto, operador, máquina), mostra a tabela na tela com linha de totais e a logo da empresa, e baixa em PDF (cabeçalho com logo, rodapé com página; deitado se tiver muitas colunas), Word, Excel (com a logo) e CSV (separador ; para o Excel brasileiro); envia por e-mail (planilha anexa). Relatórios com R$ não aparecem para SUPORTE.
+- Modelos de documento (só ADM edita): boletim de medição, proposta comercial, atestado de capacidade técnica, relatório do contrato. A logo da empresa (Configurações › Empresa) entra sozinha no topo se o modelo não usar {{logo_html}}; todo documento tem Imprimir/PDF e Word. Editor HTML com variáveis {{nome_variavel}}, prévia ao lado com dados reais (variável sem dado fica destacada em amarelo), cada gravação cria uma nova versão.
 - Agendados: relatório + filtros + frequência + destinatários, enviado por e-mail pela rotina.
 - Importação (assistente em 4 passos: tipo de dado → planilha → conferência → concluído): clientes, contatos, contratos, máquinas, apontamentos históricos, contas a receber/pagar. Baixar modelo Excel; enviar XLSX/CSV; conferência linha a linha com OK / Erro (motivo) / Duplicada SEM gravar; confirmar importa só as linhas OK; histórico das importações.
 ```
@@ -235,16 +233,37 @@ ASSISTENTE (botão de brilho fúcsia na barra superior abre um painel de chat no
 - Só consulta, nunca altera; responde em português, curto, com números no formato brasileiro; sugestões de perguntas prontas; se a IA não estiver configurada, mostra um aviso para o ADM cadastrar a chave.
 ```
 
-## Prompt 13: dados de exemplo e revisão final
+## Prompt 13: painel do gestor por link, gerador de propostas, funções e campos extras
+
+```text
+Construa estas quatro partes.
+PAINEL DO GESTOR / CEO POR LINK SECRETO (sem senha, só leitura)
+- Rota pública /p/:token fora do login. Uma função security definer recebe o token (64 caracteres, só se painel_ativo) e devolve SOMENTE: título e subtítulo do painel (padrão: nome do projeto e cidade/UF), logo do projeto e logo da empresa, cliente, páginas hoje/semana/mês/total, meta diária, páginas previstas, % do contrato consumido e previsão de término (só se marcado), páginas por dia dos últimos 30 dias, produção por máquina (hoje e mês) e as pessoas escolhidas (nome, função, hoje e mês). Nada de valores em R$ nem dados de outras pessoas.
+- Página colorida (cabeçalho em gradiente índigo → violeta → fúcsia, 4 cartões em gradiente, gráfico com meta tracejada), atualiza sozinha a cada minuto; link desativado ou trocado mostra "Painel indisponível".
+- No detalhe do projeto, aba "Painel do gestor" (ADM e GERENTE): link com Copiar / Abrir / Novo link (o antigo para de funcionar, pede confirmação), liga/desliga "Painel no ar", título, subtítulo, enviar logo (PNG/JPG/SVG/WebP até 1 MB), caixas do que aparece, lista da equipe para marcar quem aparece, botão Salvar e prévia ao lado.
+GERADOR DE PROPOSTAS (Propostas › "Gerador de propostas")
+- Modelos de proposta com papel timbrado: imagem de cabeçalho e de rodapé (até 2 MB). Criar de duas formas: "Usar meu papel timbrado" (envia as imagens; o texto parte do modelo padrão) ou "Criar a partir de uma proposta" (envia um PDF ou imagem de proposta de exemplo; Edge Function com a API da Anthropic, chave em Secrets, devolve o modelo em HTML trocando o que muda pelas variáveis {{cliente_nome}}, {{cliente_cnpj}}, {{cliente_cidade}}, {{contato_nome}}, {{contato_cargo}}, {{proposta_codigo}}, {{data}}, {{data_extenso}}, {{validade}}, {{itens_tabela}}, {{valor_total}}, {{condicoes_pagamento}}, {{prazo_execucao}}, {{observacoes}}, {{responsavel_nome}}, {{logo_html}} e empresa_*). Tirar scripts, iframes e eventos do HTML antes de gravar.
+- Editor: nome, trocar cabeçalho/rodapé, botões que inserem cada variável no cursor, texto HTML e prévia com as variáveis destacadas.
+- No detalhe da proposta, botão "Gerar proposta": escolhe o modelo, mostra a proposta pronta no papel timbrado (cabeçalho no topo e rodapé no pé de cada página impressa), "Imprimir / PDF" e "Word".
+FUNÇÕES E EQUIPE
+- Usuários › aba Funções (só ADM): Operador de scanner, Preparador, Indexador, Supervisor, Gestor de projeto, Motorista, Administrativo…; o cadastro de usuário ganha Função e Telefone/WhatsApp; a lista tem coluna e filtro de função. Todo mundo da empresa pode ter login com o seu perfil de acesso; quem não usa o sistema entra só na equipe do projeto (sem login).
+CAMPOS EXTRAS (personalizar contratos e projetos)
+- Configurações › Campos extras (só ADM): onde aparece (contratos ou projetos), nome, identificador gerado do nome, tipo (texto, texto longo, número, moeda, data, lista com opções, sim/não), obrigatório, ajuda, ordem, ativo.
+- O formulário e o detalhe do contrato/projeto mostram a seção "Campos personalizados". No banco, um gatilho ou a função de gravação confere: só chaves definidas e ativas, número/moeda/data válidos, opção da lista válida, obrigatório preenchido (mensagem "Preencha o campo X").
+CONFIGURAÇÕES
+- Empresa › Logo da empresa (aparece no menu, relatórios, documentos, propostas e painéis); Documentos › papel timbrado padrão (cabeçalho e rodapé).
+```
+
+## Prompt 14: dados de exemplo e revisão final
 
 ```text
 Cadastre DADOS DE EXEMPLO direto no banco (migração/seed, nunca no código):
-3 usuários (ADM, GERENTE, SUPORTE com meta de 6.000 páginas/dia); 3 clientes públicos e 1 privado com gestor e fiscal; 4 contratos (1 importado com histórico anterior ao CRM, 1 com 92% consumido, 1 em renovação, 1 com produção pronta para faturar); 2 empenhos e 1 aditivo; 6 máquinas (1 em manutenção) com leituras; 60 dias de apontamentos; lotes em todas as etapas com controle de qualidade; 3 medições (rascunho, aguardando aceite, faturada); 2 notas; contas a receber (1 atrasada); 10 contas a pagar; 5 licitações (nova no radar, em preparação com checklist, sessão amanhã, ganha, perdida); 6 certidões (1 vencendo); 3 atestados; regras de aviso padrão; modelos de documento prontos; 1 acesso de portal para o fiscal de um cliente.
+3 usuários (ADM, GERENTE, SUPORTE com meta de 6.000 páginas/dia); 3 clientes públicos e 1 privado com gestor e fiscal; 4 contratos (1 importado com histórico anterior ao CRM, 1 com 92% consumido, 1 em renovação, 1 com produção pronta para faturar); 2 empenhos e 1 aditivo; 6 máquinas (1 em manutenção) com leituras; 60 dias de apontamentos; 5 projetos em 3 cidades (1 planejado) com equipe com e sem login, custos do local (aluguel, café da manhã, hospedagem) e painel público ativo em um deles; 7 funções; 3 medições (rascunho, aguardando aceite, faturada); 2 notas; contas a receber (1 atrasada); 10 contas a pagar; 5 licitações (nova no radar, em preparação com checklist, sessão amanhã, ganha, perdida); 6 certidões (1 vencendo); 3 atestados; regras de aviso padrão; modelos de documento prontos; 1 acesso de portal para o fiscal de um cliente.
 
 Depois revise o sistema inteiro:
 1. Entre com cada perfil e confirme que o menu, os valores em R$ e as ações respeitam a matriz de permissões (teste também acessando a URL direto).
 2. Teste de persistência em cada módulo: cadastrar → recarregar → o dado continua e os totais do dashboard mudaram.
-3. Fluxo completo: apontar produção → aprovar no CQ → saldo do contrato cai → montar medição → aprovar → fiscal aceita no portal → gerar nota → conta a receber → baixa → caixa e DRE atualizados.
+3. Fluxo completo: lançar produção no projeto → saldo do contrato cai → montar medição → aprovar → fiscal aceita no portal → gerar nota → conta a receber → baixa → caixa e DRE atualizados.
 4. Confira o visual colorido em todas as telas, no modo claro e no escuro, no desktop, tablet e celular.
 ```
 
